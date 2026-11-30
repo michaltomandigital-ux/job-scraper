@@ -14,9 +14,13 @@ FIX = ROOT / "tests" / "fixtures"
 read = lambda n: (FIX / n).read_text(encoding="utf-8")
 
 
+_real_check_portal = core.check_portal
+
+
 @pytest.fixture(autouse=True)
 def _tmp_logs(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "LOG_DIR", tmp_path / "logs")  # logs/vyrazene*.csv nikdy do repa
+    monkeypatch.setattr(core, "check_portal", lambda c, n: ("ok", "test", ""))  # běhy v testech bez sítě
 
 
 def test_parse_cz_date():
@@ -862,3 +866,93 @@ def test_home_office_passes_region_level_place():
     assert not r.keep and r.reason == "lokalita"
     r = d(ho, "Praha")  # konkrétní město mimo lokalitu home office nezachrání
     assert not r.keep and r.reason == "lokalita"
+
+
+# ---------------------------------------------------------------- kontrola portálů (check_portal)
+def _check(monkeypatch, handler, name="jobs.cz"):
+    monkeypatch.setattr(core, "REQUEST_PAUSE", 0)
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    return _real_check_portal(client, name)
+
+
+def _page(body):
+    return lambda req: httpx.Response(200, text="" if req.url.path == "/robots.txt" else body)
+
+
+def test_check_portal_ok_on_real_page(monkeypatch):
+    state, info, page = _check(monkeypatch, _page(read("jobs_cz_list.html")))
+    assert state == "ok" and page == ""
+
+
+def test_check_portal_empty_page_is_retried_then_layout_changed(monkeypatch):
+    asked = []
+    def handler(req):
+        if req.url.path == "/robots.txt":
+            return httpx.Response(200, text="")
+        asked.append(req.url)
+        return httpx.Response(200, text="<html>nový web</html>")
+    state, _, page = _check(monkeypatch, handler)
+    assert state == "layout_changed" and len(asked) == 2  # jobs.cz občas vrátí prázdno -> jeden opakovaný pokus
+    assert "nový web" in page  # HTML jde jako podklad pro návrh opravy
+
+
+def test_check_portal_cards_without_fields_are_degraded(monkeypatch):
+    cards = "".join(_card(n, "Přidáno dnes") for n in range(5))  # bez firmy a místa
+    state, _, page = _check(monkeypatch, _page(f"<html>{cards}</html>"))
+    assert state == "degraded" and page
+
+
+def test_check_portal_server_error_and_robots(monkeypatch):
+    def handler(req):
+        return httpx.Response(200, text="") if req.url.path == "/robots.txt" else httpx.Response(503)
+    assert _check(monkeypatch, handler)[0] == "server_error"
+    assert _check(monkeypatch, lambda r: httpx.Response(503))[0] == "robots_disallowed"
+    assert _check(monkeypatch, lambda r: httpx.Response(200, text="User-agent: *\nDisallow: /\n"))[0] == "robots_disallowed"
+
+
+def test_broken_portal_is_skipped_and_reported(monkeypatch):
+    searched = []
+    monkeypatch.setattr(core, "check_portal",
+                        lambda c, n: ("layout_changed", "0 nabídek", "<html>") if n == "jobs.cz" else ("ok", "", ""))
+    _run(monkeypatch, _FakeNotion(), True)  # nastaví mocky Notionu a prostředí
+    monkeypatch.setattr(core, "search_portal", lambda c, name, k: (searched.append(name), ([], 0))[1])
+    res = core.run(["x"], dry_run=True)
+    assert searched == ["jenprace.cz"]  # rozbitý portál se neprochází, ostatní ano
+    assert core.portal_problems(res) == {"jobs.cz": "layout_changed (kontrola: 0 nabídek)"}
+
+
+def test_problems_text_separates_web_and_server():
+    t = core.problems_text({"jobs.cz": "layout_changed (x)", "jenprace.cz": "server_error (HTTP 503)"})
+    assert "jobs.cz: portál změnil web" in t and "pull request" in t
+    assert "jenprace.cz: problém na straně portálu" in t
+
+
+def test_cli_exit_code_and_warning_on_problem(monkeypatch):
+    import scrape
+    res = {"new": [], "skipped_existing": 0, "excluded": {}, "manual_check": 0, "duplicates_archived": 0,
+           "write_errors": 0, "portals": {"jobs.cz": "layout_changed (kontrola: 0)", "jenprace.cz": "ok (3)"}}
+    sent = []
+    monkeypatch.setattr(core, "run", lambda *a, **k: res)
+    monkeypatch.setattr(core, "telegram_configured", lambda: True)
+    monkeypatch.setattr(core, "telegram_send", sent.append)
+    monkeypatch.setattr("sys.argv", ["scrape.py", "--notify"])
+    assert scrape.main() == 1  # workflow zčervená
+    assert sent[0].startswith("<b>Scraping dokončen</b>") and sent[1].startswith("<b>⚠️ Problém s portálem</b>")
+    res["portals"]["jobs.cz"] = "ok (5)"
+    assert scrape.main() == 0
+
+
+def test_healthcheck_saves_html_and_github_output(monkeypatch, tmp_path):
+    import healthcheck
+    states = {"jobs.cz": ("layout_changed", "0 nabídek", "<html>nový</html>"), "jenprace.cz": ("ok", "5", "")}
+    monkeypatch.setattr(core, "check_portal", lambda c, n: states[n])
+    out = tmp_path / "out"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    sent = []
+    monkeypatch.setattr(core, "telegram_configured", lambda: True)
+    monkeypatch.setattr(core, "telegram_send", sent.append)
+    monkeypatch.setattr("sys.argv", ["healthcheck.py", "--notify", "--known", "jobs.cz"])
+    assert healthcheck.main() == 1
+    assert (core.LOG_DIR / "health" / "jobs.cz.html").read_text(encoding="utf-8") == "<html>nový</html>"
+    assert "web_broken=jobs.cz" in out.read_text(encoding="utf-8")
+    assert sent == []  # oprava jobs.cz už čeká na schválení -> žádné opakované varování
