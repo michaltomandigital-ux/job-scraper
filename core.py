@@ -42,9 +42,10 @@ COL_SCORE = "Skóre"  # number
 COL_SOURCE = "Nalezeno z"  # select: "název" / "detail"
 OPTIONAL_COLS = {COL_CATEGORY: "select", COL_SCORE: "number", COL_SOURCE: "select"}
 
-# Kontrola portálů (check_portal): jeden kontrolní dotaz, který má v CANARY_CITY vždy výsledky.
-# Při falešných poplaších změnit dotaz zde, ne prahy.
-CANARY = {"jobs.cz": "prodavač", "jenprace.cz": "prodavač"}
+# Kontrola portálů (check_portal): kontrolní dotaz se každý den střídá podle oborů z profese.json
+# (canary_keywords). Když dnešní dotaz vrátí málo nabídek, zkusí se záložní CANARY_FALLBACK, který má
+# v CANARY_CITY vždy výsledky; teprve když selže i ten, je to layout_changed.
+CANARY_FALLBACK = "prodavač"
 CANARY_CITY = "Hradec Králové"
 HEALTH_MIN_CARDS = 3  # méně karet na kontrolním dotazu = layout_changed
 HEALTH_MIN_FILLED = 0.8  # podíl karet s firmou i místem; méně = degraded (selektory polí se rozbily)
@@ -486,24 +487,38 @@ def search_portal(client: httpx.Client, name: str, keywords: list[str]) -> tuple
     return list(found.values()), failed
 
 
-def check_portal(client: httpx.Client, name: str) -> tuple[str, str, str]:
+def canary_keywords(today: date | None = None) -> list[str]:
+    """Kontrolní dotazy na dnešek: [dotaz dnešního oboru, CANARY_FALLBACK].
+
+    Obor se střídá po dnech (1, 2, … 6, 1, …) a v rámci oboru se postupně berou jeho dotazy `search`,
+    takže se za pár týdnů vystřídají všechny."""
+    day = (today or date.today()).toordinal()
+    cats = [c["search"] for c in load_profiles() if c.get("search")]
+    if not cats:
+        return [CANARY_FALLBACK, CANARY_FALLBACK]
+    search = cats[day % len(cats)]
+    return [search[(day // len(cats)) % len(search)], CANARY_FALLBACK]
+
+
+def check_portal(client: httpx.Client, name: str, today: date | None = None) -> tuple[str, str, str]:
     """Kontrola portálu před hledáním: (stav, popis, html stránky při chybě layoutu, jinak "").
 
-    Stav: ok / degraded / layout_changed / server_error / robots_disallowed. Prázdná stránka se jednou
-    zopakuje (jobs.cz občas nahodile vrátí prázdný výpis)."""
+    Stav: ok / degraded / layout_changed / server_error / robots_disallowed. Nejdřív dnešní dotaz
+    (canary_keywords), při málo nabídkách záložní dotaz (pokryje i nahodile prázdnou stránku jobs.cz)."""
     cfg, parser = PORTALS[name]
-    url = cfg["search"].format(city_slug=slugify(CANARY_CITY), kw=quote_plus(CANARY[name]), page=1,
-                               city_id=cfg.get("city_ids", {}).get(CANARY_CITY, ""))
+    kws = canary_keywords(today)
+    urls = [cfg["search"].format(city_slug=slugify(CANARY_CITY), kw=quote_plus(kw), page=1,
+                                 city_id=cfg.get("city_ids", {}).get(CANARY_CITY, "")) for kw in kws]
     try:
         robots = robots_parser(client, cfg["base"])
     except httpx.HTTPError as e:
         return "server_error", f"robots.txt: {type(e).__name__}", ""
     if robots.disallow_all:
         return "robots_disallowed", "robots.txt nedostupný nebo zakazuje vše", ""
-    if not robots.can_fetch(USER_AGENT, url):
+    if not all(robots.can_fetch(USER_AGENT, u) for u in urls):
         return "robots_disallowed", "robots.txt zakazuje výpis", ""
     last = ("server_error", "", "")
-    for _ in range(2):
+    for kw, url in zip(kws, urls):
         time.sleep(REQUEST_PAUSE)
         try:
             r = client.get(url)
@@ -515,13 +530,15 @@ def check_portal(client: httpx.Client, name: str) -> tuple[str, str, str]:
             continue
         jobs = parser(r.text)
         if len(jobs) < HEALTH_MIN_CARDS:
-            last = ("layout_changed", f"kontrolní dotaz „{CANARY[name]}“ vrátil {len(jobs)} nabídek", r.text)
+            last = ("layout_changed", f"kontrolní dotazy „{'“, „'.join(dict.fromkeys(kws))}“ vrátily "
+                                      f"nejvýš {len(jobs)} nabídek", r.text)
             continue
         filled = sum(bool(j.company and j.place) for j in jobs) / len(jobs)
         dated = sum(j.posted is not None for j in jobs) / len(jobs)
         if filled < HEALTH_MIN_FILLED or dated < HEALTH_MIN_DATED:
-            return ("degraded", f"{len(jobs)} nabídek, firma+místo u {filled:.0%}, datum u {dated:.0%}", r.text)
-        return "ok", f"{len(jobs)} nabídek", ""
+            return ("degraded", f"„{kw}“: {len(jobs)} nabídek, firma+místo u {filled:.0%}, datum u {dated:.0%}",
+                    r.text)
+        return "ok", f"„{kw}“: {len(jobs)} nabídek", ""
     return last
 
 

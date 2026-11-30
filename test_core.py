@@ -983,3 +983,24 @@ def test_check_portal_jenprace_uses_city_filter(monkeypatch):
         return httpx.Response(200, text="<html><div>" + "".join(_jp_card(n) for n in range(3)) + "</div></html>")
     _check(monkeypatch, handler, "jenprace.cz")
     assert asked and core.JENPRACE_CZ["city_ids"][core.CANARY_CITY] in asked[0]  # kontrola běží na skutečném filtru města
+
+
+def test_canary_rotates_through_all_categories():
+    from datetime import timedelta
+    start = date(2026, 12, 1)
+    week = [core.canary_keywords(start + timedelta(days=i)) for i in range(6)]
+    cats = [next(i for i, c in enumerate(core.load_profiles()) if kws[0] in c["search"]) for kws in week]
+    assert sorted(cats) == list(range(6))  # za 6 dní každý obor jednou
+    assert all(kws[1] == core.CANARY_FALLBACK for kws in week)
+    assert core.canary_keywords(start)[0] != core.canary_keywords(start + timedelta(days=6))[0]  # další kolo, jiný dotaz
+
+
+def test_check_portal_falls_back_when_todays_query_is_rare(monkeypatch):
+    full = read("jobs_cz_list.html")
+    def handler(req):
+        if req.url.path == "/robots.txt":
+            return httpx.Response(200, text="")
+        fallback = req.url.params.get("q[]") == core.CANARY_FALLBACK
+        return httpx.Response(200, text=full if fallback else "<html></html>")  # dnešní obor nic nevrátí
+    state, info, _ = _check(monkeypatch, handler)
+    assert state == "ok" and core.CANARY_FALLBACK in info  # vzácný obor sám poplach nespustí
