@@ -1,6 +1,7 @@
 """Kontrola portálů bez scrapingu: py healthcheck.py [--notify] [--known PORTÁL ...]
 
-Na každý portál jeden kontrolní dotaz (core.check_portal). Nic nezapisuje do Notionu.
+Jako ostrý běh, jen bez Notionu a detailů: na každém portálu jeden dotaz z každého oboru profese.json
+(střídají se po dnech) × každé město, 1. stránka výpisu (core.check_portal_full). Nic nezapisuje do Notionu.
 - HTML portálu s chybou webu uloží do logs/health/<portál>.html (podklad pro návrh opravy).
 - V GitHub Actions zapíše do GITHUB_OUTPUT `web_broken` (portály s chybou webu, oddělené mezerou).
 - --notify pošle varování do Telegramu; portály z --known (oprava už čeká na schválení) vynechá.
@@ -22,9 +23,11 @@ def main() -> int:
 
     problems, web_broken = {}, []
     out_dir = core.LOG_DIR / "health"
+    keywords = core.daily_keywords()
+    print("Dnešní kontrolní dotazy: " + ", ".join(keywords))
     with httpx.Client(headers={"User-Agent": core.USER_AGENT}, timeout=30, follow_redirects=True) as client:
         for name in core.PORTALS:
-            state, info, page = core.check_portal(client, name)
+            state, info, page = core.check_portal_full(client, name, keywords)
             print(f"[{name}] {state}: {info}")
             if state == "ok":
                 continue

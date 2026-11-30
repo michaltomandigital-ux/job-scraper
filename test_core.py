@@ -945,7 +945,7 @@ def test_cli_exit_code_and_warning_on_problem(monkeypatch):
 def test_healthcheck_saves_html_and_github_output(monkeypatch, tmp_path):
     import healthcheck
     states = {"jobs.cz": ("layout_changed", "0 nabídek", "<html>nový</html>"), "jenprace.cz": ("ok", "5", "")}
-    monkeypatch.setattr(core, "check_portal", lambda c, n: states[n])
+    monkeypatch.setattr(core, "check_portal_full", lambda c, n, k: states[n])
     out = tmp_path / "out"
     monkeypatch.setenv("GITHUB_OUTPUT", str(out))
     sent = []
@@ -1004,3 +1004,76 @@ def test_check_portal_falls_back_when_todays_query_is_rare(monkeypatch):
         return httpx.Response(200, text=full if fallback else "<html></html>")  # dnešní obor nic nevrátí
     state, info, _ = _check(monkeypatch, handler)
     assert state == "ok" and core.CANARY_FALLBACK in info  # vzácný obor sám poplach nespustí
+
+
+# ---------------------------------------------------------------- denní kontrola jako ostrý běh (check_portal_full)
+def _full(monkeypatch, handler, name="jobs.cz", keywords=("a", "b")):
+    monkeypatch.setattr(core, "REQUEST_PAUSE", 0)
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    return core.check_portal_full(client, name, list(keywords))
+
+
+def test_daily_keywords_cover_every_category_and_rotate():
+    from datetime import timedelta
+    profiles = core.load_profiles()
+    d = date(2026, 12, 1)
+    kws = core.daily_keywords(d)
+    assert len(kws) == len(profiles) and all(k in p["search"] for k, p in zip(kws, profiles))  # každý obor denně
+    assert core.daily_keywords(d) != core.daily_keywords(d + timedelta(days=1))  # další den jiné dotazy
+
+
+def test_full_check_asks_every_keyword_in_every_city(monkeypatch):
+    asked = []
+    def handler(req):
+        if req.url.path == "/robots.txt":
+            return httpx.Response(200, text="")
+        asked.append((req.url.params.get("q[]"), req.url.path))
+        return httpx.Response(200, text=read("jobs_cz_list.html"))
+    state, info, _ = _full(monkeypatch, handler)
+    assert state == "ok"
+    assert len(asked) == 2 * len(core.CITIES) and {a[0] for a in asked} == {"a", "b"}
+
+
+def test_full_check_rare_query_is_not_alarm_but_nothing_anywhere_is(monkeypatch):
+    def some(req):  # jeden obor nic nenajde, druhý ano: normální stav, ne poplach
+        if req.url.path == "/robots.txt":
+            return httpx.Response(200, text="")
+        return httpx.Response(200, text=read("jobs_cz_list.html") if req.url.params.get("q[]") == "b" else "<html></html>")
+    state, info, _ = _full(monkeypatch, some)
+    assert state == "ok" and "bez výsledků" in info
+    state, _, page = _full(monkeypatch, _page("<html>nový web</html>"))
+    assert state == "layout_changed" and "nový web" in page
+
+
+def test_full_check_404_city_and_partial_server_errors(monkeypatch):
+    def handler(req):
+        if req.url.path == "/robots.txt":
+            return httpx.Response(200, text="")
+        if "kostelec" in req.url.path:
+            return httpx.Response(404)  # jobs.cz Kostelec nezná, jako v ostrém běhu
+        if "pardubice" in req.url.path:
+            return httpx.Response(503)
+        return httpx.Response(200, text=read("jobs_cz_list.html"))
+    state, info, _ = _full(monkeypatch, handler)
+    assert state == "ok" and "selhalo 2" in info  # menšina selhání: hlásí se v popisu, ne jako výpadek
+    state, _, _ = _full(monkeypatch, lambda r: httpx.Response(200, text="") if r.url.path == "/robots.txt" else httpx.Response(503))
+    assert state == "server_error"
+
+
+def test_full_check_degraded_returns_page_with_cards(monkeypatch):
+    def handler(req):
+        if req.url.path == "/robots.txt":
+            return httpx.Response(200, text="")
+        if req.url.params.get("q[]") == "a":
+            return httpx.Response(200, text="<html></html>")
+        return httpx.Response(200, text="<html>" + "".join(_card(n, "Přidáno dnes") for n in range(5)) + "</html>")
+    state, _, page = _full(monkeypatch, handler)
+    assert state == "degraded" and "SearchResultCard" in page  # podklad pro opravu = stránka s kartami
+
+
+def test_live_run_reports_degraded_from_all_queries(monkeypatch):
+    bad = [core.Job(f"T{n}", "", "", "jobs.cz", f"https://www.jobs.cz/rpd/{n}/") for n in range(5)]
+    _run(monkeypatch, _FakeNotion(), True)
+    monkeypatch.setattr(core, "search_portal", lambda c, n, k: (bad if n == "jobs.cz" else [], 0))
+    res = core.run(["x"], dry_run=True)
+    assert res["portals"]["jobs.cz"].startswith("degraded")  # kontrola prošla, ale ostrý běh rozbitá pole najde

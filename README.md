@@ -35,7 +35,7 @@ python scrape.py "zákaznická podpora" --dry-run   # hledání jen zadaných sl
 
 Další způsoby spuštění:
 - **GitHub Actions** (`.github/workflows/scrape.yml`) – automaticky po, st, pá ráno (GitHub běh často zpozdí), ručně přes „Run workflow“.
-- **Kontrola portálů** (`healthcheck.py`, `.github/workflows/healthcheck.yml`) – denně jeden kontrolní dotaz na portál. Problém serveru = varování do Telegramu; změna webu = varování a Claude Code navrhne opravu parseru jako pull request ke schválení. Po merge se spustí ostrý scraping.
+- **Kontrola portálů** (`healthcheck.py`, `.github/workflows/healthcheck.yml`) – denně jeden dotaz z každého oboru ve všech městech (jako ostrý běh, jen 1. stránka, bez Notionu). Problém serveru = varování do Telegramu; změna webu = varování a Claude Code navrhne opravu parseru jako pull request ke schválení. Po merge se spustí ostrý scraping.
 - **Telegram bot** (`telegram_bot.py`) – příkaz `/hledej <slova>`.
 - **MCP server** (`mcp_server.py`) – nástroj `run_scrape` pro AI asistenty (např. Claude).
 
