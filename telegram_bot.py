@@ -34,6 +34,8 @@ def handle(update: dict, allowed_chat: str) -> None:
         core.telegram_send(f"Hledání selhalo: {type(e).__name__}")
         return
     core.notify_done(res)
+    if problems := core.portal_problems(res):
+        core.notify_problems(problems)
 
 
 def main():

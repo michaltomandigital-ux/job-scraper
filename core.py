@@ -42,6 +42,17 @@ COL_SCORE = "Skóre"  # number
 COL_SOURCE = "Nalezeno z"  # select: "název" / "detail"
 OPTIONAL_COLS = {COL_CATEGORY: "select", COL_SCORE: "number", COL_SOURCE: "select"}
 
+# Kontrola portálů (check_portal): kontrolní dotaz se každý den střídá podle oborů z profese.json
+# (canary_keywords). Když dnešní dotaz vrátí málo nabídek, zkusí se záložní CANARY_FALLBACK, který má
+# v CANARY_CITY vždy výsledky; teprve když selže i ten, je to layout_changed.
+CANARY_FALLBACK = "prodavač"
+CANARY_CITY = "Hradec Králové"
+HEALTH_MIN_CARDS = 3  # méně karet na kontrolním dotazu = layout_changed
+HEALTH_MIN_FILLED = 0.8  # podíl karet s firmou i místem; méně = degraded (selektory polí se rozbily)
+HEALTH_MIN_DATED = 0.5  # podíl karet s přečteným datem (jobs.cz má u části karet "Končí za…")
+WEB_PROBLEMS = ("layout_changed", "degraded")  # chyba v našem parseru -> návrh opravy
+# ostatní stavy kromě "ok" (server_error, robots_disallowed, error) = problém na straně portálu -> jen upozornění
+
 ALLOWED_POST_HOSTS = {"api.notion.com", "api.telegram.org"}
 LOCK_FILE = Path(__file__).with_name(".run.lock")
 LOCK_MAX_AGE = 3600  # s; starší zámek je po spadlém běhu
@@ -476,6 +487,83 @@ def search_portal(client: httpx.Client, name: str, keywords: list[str]) -> tuple
     return list(found.values()), failed
 
 
+def canary_keywords(today: date | None = None) -> list[str]:
+    """Kontrolní dotazy na dnešek: [dotaz dnešního oboru, CANARY_FALLBACK].
+
+    Obor se střídá po dnech (1, 2, … 6, 1, …) a v rámci oboru se postupně berou jeho dotazy `search`,
+    takže se za pár týdnů vystřídají všechny."""
+    day = (today or date.today()).toordinal()
+    cats = [c["search"] for c in load_profiles() if c.get("search")]
+    if not cats:
+        return [CANARY_FALLBACK, CANARY_FALLBACK]
+    search = cats[day % len(cats)]
+    return [search[(day // len(cats)) % len(search)], CANARY_FALLBACK]
+
+
+def check_portal(client: httpx.Client, name: str, today: date | None = None) -> tuple[str, str, str]:
+    """Kontrola portálu před hledáním: (stav, popis, html stránky při chybě layoutu, jinak "").
+
+    Stav: ok / degraded / layout_changed / server_error / robots_disallowed. Nejdřív dnešní dotaz
+    (canary_keywords), při málo nabídkách záložní dotaz (pokryje i nahodile prázdnou stránku jobs.cz)."""
+    cfg, parser = PORTALS[name]
+    kws = canary_keywords(today)
+    urls = [cfg["search"].format(city_slug=slugify(CANARY_CITY), kw=quote_plus(kw), page=1,
+                                 city_id=cfg.get("city_ids", {}).get(CANARY_CITY, "")) for kw in kws]
+    try:
+        robots = robots_parser(client, cfg["base"])
+    except httpx.HTTPError as e:
+        return "server_error", f"robots.txt: {type(e).__name__}", ""
+    if robots.disallow_all:
+        return "robots_disallowed", "robots.txt nedostupný nebo zakazuje vše", ""
+    if not all(robots.can_fetch(USER_AGENT, u) for u in urls):
+        return "robots_disallowed", "robots.txt zakazuje výpis", ""
+    last = ("server_error", "", "")
+    for kw, url in zip(kws, urls):
+        time.sleep(REQUEST_PAUSE)
+        try:
+            r = client.get(url)
+        except httpx.HTTPError as e:  # jen typ: text chyby nese URL
+            last = ("server_error", type(e).__name__, "")
+            continue
+        if r.status_code >= 400:
+            last = ("server_error", f"HTTP {r.status_code}", "")
+            continue
+        jobs = parser(r.text)
+        if len(jobs) < HEALTH_MIN_CARDS:
+            last = ("layout_changed", f"kontrolní dotazy „{'“, „'.join(dict.fromkeys(kws))}“ vrátily "
+                                      f"nejvýš {len(jobs)} nabídek", r.text)
+            continue
+        filled = sum(bool(j.company and j.place) for j in jobs) / len(jobs)
+        dated = sum(j.posted is not None for j in jobs) / len(jobs)
+        if filled < HEALTH_MIN_FILLED or dated < HEALTH_MIN_DATED:
+            return ("degraded", f"„{kw}“: {len(jobs)} nabídek, firma+místo u {filled:.0%}, datum u {dated:.0%}",
+                    r.text)
+        return "ok", f"„{kw}“: {len(jobs)} nabídek", ""
+    return last
+
+
+def portal_problems(res: dict) -> dict[str, str]:
+    """Portály, které neskončily "ok": {portál: stav}."""
+    return {n: s for n, s in res["portals"].items() if not s.startswith("ok")}
+
+
+def problems_text(problems: dict[str, str]) -> str:
+    """Prostý text varování (Telegram ho escapuje). Rozlišuje chybu webu (oprava parseru) a chybu serveru."""
+    lines = []
+    for name, state in problems.items():
+        if state.startswith(WEB_PROBLEMS):
+            lines.append(f"{name}: portál změnil web ({state}). Nabídky z něj chybí, dokud se neopraví parser. "
+                         "Návrh opravy přijde z denní kontroly portálů jako pull request ke schválení.")
+        else:
+            lines.append(f"{name}: problém na straně portálu ({state}). V kódu není co opravovat, "
+                         "pokud to trvá, zkontroluj portál ručně.")
+    return "\n".join(lines)
+
+
+def notify_problems(problems: dict[str, str]) -> None:
+    telegram_send("<b>⚠️ Problém s portálem</b>\n" + html.escape(problems_text(problems), quote=False))
+
+
 # ---------------------------------------------------------------- Notion
 def _send(client: httpx.Client, method: str, url: str, **kw) -> httpx.Response:
     """Jediné místo, odkud jde POST/PATCH. POST jen na api.notion.com a api.telegram.org, PATCH jen na Notion."""
@@ -717,8 +805,16 @@ def _process(notion: Notion, keywords: list[str] | None, dry_run: bool) -> dict:
     candidates: dict[str, Job] = {}
     with httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=30, follow_redirects=True) as client:
         for name in PORTALS:
+            state, info, _ = check_portal(client, name)  # nejdřív kontrola, rozbitý portál se neprochází
+            if state not in ("ok", "degraded"):
+                result["portals"][name] = f"{state} (kontrola: {info})"
+                continue
             try:
                 jobs, failed = search_portal(client, name, keywords)
+                if state == "degraded":  # karty se čtou, ale část polí chybí: scrapuje se a hlásí
+                    result["portals"][name] = f"degraded ({info}), {len(jobs)} nabídek"
+                    candidates.update({j.url: j for j in jobs})
+                    continue
                 result["portals"][name] = f"ok ({len(jobs)})" + (f", {failed} dotazů selhalo" if failed else "")
                 candidates.update({j.url: j for j in jobs})
             except RobotsDisallowed:

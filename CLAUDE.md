@@ -35,7 +35,9 @@ Stav, historie běhů, evidence změn slovníku a technické detaily portálů j
 ## Soubory
 - `core.py` – veškerá logika: konstanty/selektory, parsery portálů, robots, `decide()` + načítání `profese.json`/`blacklist.txt`, Notion klient (raw httpx, zápis pod `data_source_id`), Telegram, `run()`.
 - `profese.json`, `blacklist.txt` – data rozhodování (viz Zadání).
-- `scrape.py` – CLI: `py scrape.py [slova...] [--dry-run] [--notify]`.
+- `scrape.py` – CLI: `py scrape.py [slova...] [--dry-run] [--notify]`. Návratový kód 1, když některý portál neskončil „ok“ (+ varování do Telegramu).
+- `healthcheck.py` – kontrola portálů bez scrapingu (`core.check_portal`: ok / degraded / layout_changed / server_error / robots_disallowed). Každý běh `scrape.py` ji dělá taky před hledáním a rozbitý portál přeskočí.
+- `.github/workflows/healthcheck.yml` + `.github/oprava-portalu.md` – denní kontrola; při změně webu Claude Code (secret `CLAUDE_CODE_OAUTH_TOKEN`) navrhne opravu parseru jako PR se štítkem `oprava-portalu`. NIKDY se nemerguje automaticky, schvaluje uživatel. Merge spustí ostrý běh `scrape.yml`.
 - `mcp_server.py` – tenký MCP server, jediný nástroj `run_scrape(keywords, dry_run)` (mcp 2.x, `MCPServer`; prázdná slova = profese).
 - `telegram_bot.py` – long polling, reaguje JEN na `TELEGRAM_CHAT_ID`, jen `/hledej <slova>`; spouští pouze scraping a posílá jen shrnutí (žádný výčet nabídek).
 - `test_core.py` + `tests/fixtures/` – offline testy (`py -m pytest`), vč. hlídání POST mimo povolené hosty a platnosti `profese.json`.
