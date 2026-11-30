@@ -956,3 +956,30 @@ def test_healthcheck_saves_html_and_github_output(monkeypatch, tmp_path):
     assert (core.LOG_DIR / "health" / "jobs.cz.html").read_text(encoding="utf-8") == "<html>nový</html>"
     assert "web_broken=jobs.cz" in out.read_text(encoding="utf-8")
     assert sent == []  # oprava jobs.cz už čeká na schválení -> žádné opakované varování
+
+
+def _jp_card(n, company="Firma s.r.o."):
+    comp = f'<span data-cy="offer-ownership-company">{company}</span>' if company else ""
+    return (f'<article class="item"><a data-cy="offer-link-label" href="/nabidka/{n}/">'
+            f'<span class="offer-link">Prodavač {n}</span></a>{comp}'
+            f'<span data-cy="offer-locality">Hradec Králové</span>'
+            f'<span data-cy="offer-date-created">Přidáno dnes</span></article>')
+
+
+def test_check_portal_jenprace_ok_degraded_and_layout_changed(monkeypatch):
+    page = lambda cards: _page(f"<html><h1>Nabídky (3 inzeráty)</h1><div>{cards}</div></html>")
+    assert _check(monkeypatch, page("".join(_jp_card(n) for n in range(3))), "jenprace.cz")[0] == "ok"
+    assert _check(monkeypatch, page("".join(_jp_card(n, "") for n in range(3))), "jenprace.cz")[0] == "degraded"
+    state, _, html_ = _check(monkeypatch, page('<div class="novy-layout">Prodavač</div>'), "jenprace.cz")
+    assert state == "layout_changed" and "novy-layout" in html_
+
+
+def test_check_portal_jenprace_uses_city_filter(monkeypatch):
+    asked = []
+    def handler(req):
+        if req.url.path == "/robots.txt":
+            return httpx.Response(200, text="")
+        asked.append(str(req.url))
+        return httpx.Response(200, text="<html><div>" + "".join(_jp_card(n) for n in range(3)) + "</div></html>")
+    _check(monkeypatch, handler, "jenprace.cz")
+    assert asked and core.JENPRACE_CZ["city_ids"][core.CANARY_CITY] in asked[0]  # kontrola běží na skutečném filtru města
