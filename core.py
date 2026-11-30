@@ -487,6 +487,77 @@ def search_portal(client: httpx.Client, name: str, keywords: list[str]) -> tuple
     return list(found.values()), failed
 
 
+def quality(jobs: list[Job]) -> tuple[str, str]:
+    """Stejné měřítko pro kontrolu i ostrý běh: ok / degraded (karty se čtou, ale chybí firma, místo nebo datum)."""
+    if not jobs:
+        return "ok", "0 nabídek"
+    filled = sum(bool(j.company and j.place) for j in jobs) / len(jobs)
+    dated = sum(j.posted is not None for j in jobs) / len(jobs)
+    if filled < HEALTH_MIN_FILLED or dated < HEALTH_MIN_DATED:
+        return "degraded", f"{len(jobs)} nabídek, firma+místo u {filled:.0%}, datum u {dated:.0%}"
+    return "ok", f"{len(jobs)} nabídek"
+
+
+def daily_keywords(today: date | None = None) -> list[str]:
+    """Pro denní kontrolu: jeden dotaz z KAŽDÉHO oboru profese.json; v rámci oboru se dotazy střídají po dnech."""
+    day = (today or date.today()).toordinal()
+    return [c["search"][day % len(c["search"])] for c in load_profiles() if c.get("search")]
+
+
+def check_portal_full(client: httpx.Client, name: str, keywords: list[str]) -> tuple[str, str, str]:
+    """Denní kontrola jako ostrý běh: každý dotaz × každé město (CITIES), jen 1. stránka výpisu.
+
+    Stejná pravidla jako search_portal: robots pro každé URL, 404 = lokalitu portál nezná, nula karet při
+    HTTP 200 všude = layout_changed; navíc quality() nad všemi kartami. Vrací (stav, popis, html)."""
+    cfg, parser = PORTALS[name]
+    try:
+        robots = robots_parser(client, cfg["base"])
+    except httpx.HTTPError as e:
+        return "server_error", f"robots.txt: {type(e).__name__}", ""
+    cards: dict[str, Job] = {}
+    asked = ok_pages = failed = 0
+    empty_combos, empty_page, card_page = [], "", ""  # HTML pro návrh opravy
+    for kw in keywords:
+        for city in CITIES:
+            url = cfg["search"].format(city_slug=slugify(city), kw=quote_plus(kw), page=1,
+                                       city_id=cfg.get("city_ids", {}).get(city, ""))
+            if not robots.can_fetch(USER_AGENT, url):
+                continue
+            asked += 1
+            time.sleep(REQUEST_PAUSE)
+            try:
+                r = client.get(url)
+                if r.status_code == 404:
+                    continue
+                r.raise_for_status()
+            except httpx.HTTPError:
+                failed += 1
+                continue
+            ok_pages += 1
+            jobs = parser(r.text)
+            if not jobs:
+                empty_combos.append(f"{kw} / {city}")
+                empty_page = empty_page or r.text
+            elif not card_page:
+                card_page = r.text
+            for j in jobs:
+                cards.setdefault(j.url, j)
+    if not asked:
+        return "robots_disallowed", "robots.txt zakazuje všechny kontrolní dotazy", ""
+    if not ok_pages:
+        return "server_error", f"všech {failed} dotazů selhalo", ""
+    tail = (f"; bez výsledků: {len(empty_combos)} z {ok_pages}" if empty_combos else "") + \
+           (f"; selhalo {failed} dotazů" if failed else "")
+    if not cards:
+        return "layout_changed", f"{len(keywords)} oborů × {len(CITIES)} měst, nikde žádná nabídka{tail}", empty_page
+    state, info = quality(list(cards.values()))
+    if state == "degraded":
+        return state, info + tail, card_page
+    if failed * 2 > asked:  # víc než polovina dotazů selhala: problém serveru, i když něco prošlo
+        return "server_error", info + tail, ""
+    return "ok", info + tail, ""
+
+
 def canary_keywords(today: date | None = None) -> list[str]:
     """Kontrolní dotazy na dnešek: [dotaz dnešního oboru, CANARY_FALLBACK].
 
@@ -533,12 +604,8 @@ def check_portal(client: httpx.Client, name: str, today: date | None = None) -> 
             last = ("layout_changed", f"kontrolní dotazy „{'“, „'.join(dict.fromkeys(kws))}“ vrátily "
                                       f"nejvýš {len(jobs)} nabídek", r.text)
             continue
-        filled = sum(bool(j.company and j.place) for j in jobs) / len(jobs)
-        dated = sum(j.posted is not None for j in jobs) / len(jobs)
-        if filled < HEALTH_MIN_FILLED or dated < HEALTH_MIN_DATED:
-            return ("degraded", f"„{kw}“: {len(jobs)} nabídek, firma+místo u {filled:.0%}, datum u {dated:.0%}",
-                    r.text)
-        return "ok", f"„{kw}“: {len(jobs)} nabídek", ""
+        state, info = quality(jobs)
+        return state, f"„{kw}“: {info}", r.text if state == "degraded" else ""
     return last
 
 
@@ -811,8 +878,10 @@ def _process(notion: Notion, keywords: list[str] | None, dry_run: bool) -> dict:
                 continue
             try:
                 jobs, failed = search_portal(client, name, keywords)
-                if state == "degraded":  # karty se čtou, ale část polí chybí: scrapuje se a hlásí
-                    result["portals"][name] = f"degraded ({info}), {len(jobs)} nabídek"
+                q_state, q_info = quality(jobs)  # stejné měřítko jako kontrola, ale nad všemi dotazy a městy
+                if "degraded" in (state, q_state):  # karty se čtou, ale část polí chybí: scrapuje se a hlásí
+                    why = q_info if q_state == "degraded" else info
+                    result["portals"][name] = f"degraded ({why}), {len(jobs)} nabídek"
                     candidates.update({j.url: j for j in jobs})
                     continue
                 result["portals"][name] = f"ok ({len(jobs)})" + (f", {failed} dotazů selhalo" if failed else "")
