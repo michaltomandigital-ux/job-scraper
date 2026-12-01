@@ -34,7 +34,7 @@
           "title": "call ?cent|infolin|operátor",
           "vyradit_pokud_detail": [
             "proviz",
-            "\\bIČO\\b",
+            "(na|přes|formou)\\s+(IČO|IČ|živnost)|živnostensk\\w* (list|oprávněn)|\\bOSVČ\\b",
             "odchozí\\s+hovor"
           ]
         }
@@ -106,7 +106,8 @@
         "zástupc\\w* vedoucí",
         "vedouc\\w+ (prodejn|směn|úsek)",
         "zástupc\\w*\\W+vedouc",
-        "vedouc\\w* oddělení(?!.*(výrob|vývoj|\\bit\\b))"
+        "vedouc\\w* oddělení(?!.*(výrob|vývoj|\\bit\\b|konstruk|technick|kvalit|nákup|nabíd))",
+        "manaž\\w* prodejn|store manag"
       ],
       "signaly_vypnuto": [
         "(řízení|vedení) (prodejn|týmu|kolektivu|směn|provozovn)",
@@ -134,22 +135,22 @@
         "inside ?sales",
         "telefonick\\w+ prodej|telefonní prodej",
         "prodejc\\w*[^|]{0,25}(mobiln|\\bict\\b)",
-        "^(?!.*(investiční|finanční|pojišťovací|realit))(?=.*(obchodník|obchodnice|obchodní (konzultant|zástupc|specialist|poradc)|specialist\\w* (prodeje|obchodu)|konzultant\\w* prodeje|sales manager|klientsk\\w+ poradc))"
+        "^(?!.*(investiční|finanční|pojišťovací|realit))(?=.*(obchodník|obchodnice|obchodní (konzultant|specialist|poradc)|specialist\\w* (prodeje|obchodu)|konzultant\\w* prodeje|sales manager|klientsk\\w+ poradc))",
+        "prodejní specialist"
       ],
       "pravidla": [
         {
           "title": "prodejc|inside ?sales|telefonick\\w+ prodej|telefonní prodej",
           "vyradit_pokud_detail": [
             "proviz",
-            "\\bIČO\\b",
+            "(na|přes|formou)\\s+(IČO|IČ|živnost)|živnostensk\\w* (list|oprávněn)|\\bOSVČ\\b",
             "odchozí\\s+hovor"
           ]
         },
         {
           "title": "obchodn|sales|poradc|konzultant",
           "vyradit_pokud_detail": [
-            "\\bIČO\\b",
-            "živnostensk"
+            "(na|přes|formou)\\s+(IČO|IČ|živnost)|živnostensk\\w* (list|oprávněn)|\\bOSVČ\\b"
           ]
         }
       ],
@@ -222,8 +223,7 @@
         {
           "title": "bankéř|bankovní",
           "vyradit_pokud_detail": [
-            "\\bIČO\\b",
-            "živnostensk"
+            "(na|přes|formou)\\s+(IČO|IČ|živnost)|živnostensk\\w* (list|oprávněn)|\\bOSVČ\\b"
           ]
         }
       ]
