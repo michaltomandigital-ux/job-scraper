@@ -38,7 +38,7 @@ def test_parse_cz_date():
 
 
 def test_jobs_cz_parser():
-    jobs = core.parse_jobs_cz(read("jobs_cz_list.html"), today=date(2026, 12, 1))
+    jobs = core.parse_jobs_cz(read("jobs_cz_list_2026-11.html"), today=date(2026, 12, 1))  # nový layout (URL /nabidka/), viz #10
     assert len(jobs) == 2
     j = jobs[0]
     assert j.portal == "jobs.cz"
