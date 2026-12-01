@@ -88,7 +88,8 @@ JENPRACE_CZ = {
 # - Tvrdá pravidla (název i detail): jakákoli zmínka o řidičském oprávnění, VZV, noční směny, nepřetržitý a třísměnný provoz.
 #   Dvousměnný provoz je v pořádku.
 # VZV (vysokozdvižný vozík): jakákoli zmínka vyřadí, i "VZV výhodou" a "bez nutnosti VZV".
-VZV_RE = re.compile(r"\bVZV\b|vysokozdvižn", re.I)
+# retrak / čelní vozík = druh VZV (2026-12-01: „Skladník/retrakář“ prošel, komentář „řízení retraku podmínkou“)
+VZV_RE = re.compile(r"\bVZV\b|vysokozdvižn|\bretrak|čeln\w*\s+vozík|\bfrontáln\w*\s+vozík", re.I)
 # Noční směny: "nočn" jen na začátku slova, ať "vánoční" neprojde jako noční.
 NIGHT_RE = re.compile(r"\bnočn", re.I)
 # Zápor na STEJNÉM řádku ruší noční směnu / nepřetržitý / třísměnný provoz ("bez nočních", "není nepřetržitý provoz").
@@ -514,6 +515,10 @@ def learn_blacklist(nove_path: str | None, zapsat: bool) -> dict:
                     readable = False
                 elif texts:
                     komentare.append({"nazev": r["key"][0], "komentar": " / ".join(texts)})
+        # API komentáře připnuté k vlastnosti (Stav) nemusí vracet: čerstvě vyřazené si úloha přečte Notion konektorem
+        since = (date.today() - timedelta(days=2)).isoformat()
+        cerstve = [{"id": r["id"], "nazev": r["key"][0]} for r in rows
+                   if r["status"] == STATUS_REJECTED and r.get("edited", "") >= since and passes(r["key"][0])]
     finally:
         notion.close()
     neg = [norm_title(r["key"][0]) for r in rows if r["status"] == STATUS_REJECTED and passes(r["key"][0])]
@@ -525,7 +530,8 @@ def learn_blacklist(nove_path: str | None, zapsat: bool) -> dict:
     navrhy["rozpor_s_oborem"] = [p for p in navrhy["pridat"] if classify(p["vyraz"], None, profiles)]
     navrhy["pridat"] = [p for p in navrhy["pridat"] if p not in navrhy["rozpor_s_oborem"]]
     navrhy["vyrazenych_k_uceni"], navrhy["chtenych"] = len(neg), len(pos)
-    navrhy["komentare"] = komentare if readable else "nelze číst: v Notionu povol integraci „Read comments“"
+    navrhy["komentare"] = komentare if readable else "nelze číst přes API: přečti je Notion konektorem (cerstve_vyrazene)"
+    navrhy["cerstve_vyrazene"] = cerstve
     navrhy["zapsano"] = zapsat and apply_blacklist(navrhy)
     return navrhy
 
@@ -557,7 +563,7 @@ def misses(vyridit: bool) -> list[dict]:
                 d = decide(j, lambda: text, profiles, blacklist)
                 item = {"id": r["id"], "url": r["url"], "nazev": title, "firma": company, "misto": place,
                         "zustava": d.keep, "duvod": d.reason, "upresneni": d.note[:160], "detail": text is not None,
-                        "komentar": notion.comments(r["id"])}  # None = komentáře nejdou číst
+                        "komentar": notion.comments(r["id"])}  # None = přes API nejdou číst -> úloha použije Notion konektor
                 if vyridit and not d.keep:
                     notion.set_status(r["id"], STATUS_REJECTED)
                     item["vyrizeno"] = True
@@ -967,7 +973,8 @@ class Notion:
                 key = _key(text(COL_TITLE), text(COL_COMPANY), text(COL_PLACE))
                 status = (props.get(COL_STATUS, {}).get("status") or {}).get("name", "")
                 rows.append({"id": p["id"], "url": props.get(COL_URL, {}).get("url") or "",
-                             "key": key, "created": p.get("created_time", ""), "status": status})
+                             "key": key, "created": p.get("created_time", ""), "status": status,
+                             "edited": p.get("last_edited_time", "")})
             if not data.get("has_more"):
                 return rows
             cursor = data["next_cursor"]

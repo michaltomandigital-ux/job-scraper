@@ -34,6 +34,7 @@ Zadání a pravidla jsou v `CLAUDE.md`. Tady je historie a to, co se ověřilo n
 - Zámek `.run.lock` starší než hodina se ignoruje (po spadlém běhu).
 
 ## Evidence změn slovníku (nejnovější nahoře)
+- 2026-12-01 (komentář uživatele v Notionu): VZV nově i retrak, čelní/frontální vozík (`VZV_RE`). Důvod: „Skladník/retrakář Týniště n. O.“ prošel, komentář „Zkušenosti s řízením retraku podmínkou“. Komentáře u řádků jsou připnuté ke sloupci Stav; API integrace je nevrací (403), úloha je čte Notion konektorem.
 - 2026-12-01 (na zadání): zpětná vazba z námatkové kontroly přes stav „Claude Code miss“ v Notionu: úloha najde příčinu, opraví pravidlo, přidá regresní test a řádek přepne na „Vyřazeno“ (`--misses`).
 - 2026-12-01 (na podnět uživatele): řidičák jako požadavek nově i „aktivní řidič/em“ (`LICENCE_RE`). Důvod: jenprace 0d8c66 „Jste aktivním řidičem“ v požadavcích prošlo; „aktivní řidič výhodou“ dál projde.
 - 2026-12-01 (oprava po plném dry-runu: 8 nových místo 1): pravidlo `\bIČO\b` vyřazovalo každý detail jobs.cz (patička „provozuje Alma Career …, IČO …“) i IČO zaměstnavatele (12 ze 13 vyřazení „pravidlem“ falešných: osobní bankéři, call centrum, B2B obchodník) → jen práce NA IČO / přes živnost / OSVČ / živnostenský list. Kat. 3 `vedoucí oddělení` bez konstrukce/techniky/kvality/nákupu (falešný zásah průmyslu), +`manažer prodejny`, `store manager`; kat. 4 +`prodejní specialista`.
