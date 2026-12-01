@@ -15,7 +15,8 @@ read = lambda n: (FIX / n).read_text(encoding="utf-8")
 
 
 _load_shipped = core.load_profiles  # dodávaný profese.json (jen test platnosti souboru)
-_real_check_portal = core.check_portal
+_real_full = core.check_portal_full
+_hard = lambda t: (core.hard_hit(t) or (None,))[0]  # jen kód důvodu
 
 
 @pytest.fixture(autouse=True)
@@ -23,7 +24,7 @@ def _tmp_logs(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "LOG_DIR", tmp_path / "logs")  # logs/vyrazene*.csv nikdy do repa
     # profese.json mění automatika (ladění oborů) -> chování se testuje na zmrazené kopii v tests/fixtures
     monkeypatch.setattr(core, "load_profiles", lambda path=FIX / "profese.json", vypnute=False: _load_shipped(path, vypnute))
-    monkeypatch.setattr(core, "check_portal", lambda c, n: ("ok", "test", ""))  # běhy v testech bez sítě
+    monkeypatch.setattr(core, "check_portal_full", lambda c, n, k: ("ok", "test", ""))  # běhy v testech bez sítě
 
 
 def test_parse_cz_date():
@@ -563,7 +564,7 @@ def test_decide_title_rules_without_profiles():
 
 
 def test_hard_reason_driving_licence_only_as_requirement():
-    h = core.hard_reason
+    h = _hard
     assert h("Něco\nŘidičský průkaz B\nDalší") == "ridicak"
     assert h("Řidičské oprávnění sk. B (aktivní řidič)") == "ridicak"
     assert h("Výhodou vám bude řidičský průkaz sk. B") is None  # od 24. 11. „výhodou“ projde
@@ -585,7 +586,7 @@ def test_hard_reason_driving_licence_only_as_requirement():
 
 
 def test_hard_reason_shifts():
-    h = core.hard_reason
+    h = _hard
     assert h("Pracovní doba\nDvousměnný provoz včetně nočních směn") == "noc"
     assert h("Noční směny 22:00-6:00") == "noc"
     assert h("Pracovní doba: bez nočních směn") is None
@@ -895,7 +896,7 @@ def test_it_support_only_l1_l2_not_expert():
 
 
 def test_nonstop_needs_operation_context():
-    h = core.hard_reason
+    h = _hard
     assert h("Hotline 24/7") is None  # služba firmy, ne směny (dry-run: motopůjčovna)
     assert h("možnost využití nonstop online lékařské poradny") is None  # benefit (dry-run: Kaufland)
     assert h("Pracujeme v nepřetržitém provozu") == "nepretrzity"
@@ -1044,7 +1045,7 @@ def test_learn_stores_only_anonymous_numbers(monkeypatch, tmp_path):
 def _check(monkeypatch, handler, name="jobs.cz"):
     monkeypatch.setattr(core, "REQUEST_PAUSE", 0)
     client = httpx.Client(transport=httpx.MockTransport(handler))
-    return _real_check_portal(client, name)
+    return _real_full(client, name, [core.CANARY_FALLBACK])
 
 
 def _page(body):
@@ -1054,18 +1055,6 @@ def _page(body):
 def test_check_portal_ok_on_real_page(monkeypatch):
     state, info, page = _check(monkeypatch, _page(read("jobs_cz_list.html")))
     assert state == "ok" and page == ""
-
-
-def test_check_portal_empty_page_is_retried_then_layout_changed(monkeypatch):
-    asked = []
-    def handler(req):
-        if req.url.path == "/robots.txt":
-            return httpx.Response(200, text="")
-        asked.append(req.url)
-        return httpx.Response(200, text="<html>nový web</html>")
-    state, _, page = _check(monkeypatch, handler)
-    assert state == "layout_changed" and len(asked) == 2  # jobs.cz občas vrátí prázdno -> jeden opakovaný pokus
-    assert "nový web" in page  # HTML jde jako podklad pro návrh opravy
 
 
 def test_check_portal_cards_without_fields_are_degraded(monkeypatch):
@@ -1084,8 +1073,8 @@ def test_check_portal_server_error_and_robots(monkeypatch):
 
 def test_broken_portal_is_skipped_and_reported(monkeypatch):
     searched = []
-    monkeypatch.setattr(core, "check_portal",
-                        lambda c, n: ("layout_changed", "0 nabídek", "<html>") if n == "jobs.cz" else ("ok", "", ""))
+    monkeypatch.setattr(core, "check_portal_full",
+                        lambda c, n, k: ("layout_changed", "0 nabídek", "<html>") if n == "jobs.cz" else ("ok", "", ""))
     _run(monkeypatch, _FakeNotion(), True)  # nastaví mocky Notionu a prostředí
     monkeypatch.setattr(core, "search_portal", lambda c, name, k: (searched.append(name), ([], 0))[1])
     res = core.run(["x"], dry_run=True)
@@ -1154,36 +1143,14 @@ def test_check_portal_jenprace_uses_city_filter(monkeypatch):
         asked.append(str(req.url))
         return httpx.Response(200, text="<html><div>" + "".join(_jp_card(n) for n in range(3)) + "</div></html>")
     _check(monkeypatch, handler, "jenprace.cz")
-    assert asked and core.JENPRACE_CZ["city_ids"][core.CANARY_CITY] in asked[0]  # kontrola běží na skutečném filtru města
-
-
-def test_canary_rotates_through_all_categories():
-    from datetime import timedelta
-    start = date(2026, 12, 1)
-    n = len(core.load_profiles())
-    week = [core.canary_keywords(start + timedelta(days=i)) for i in range(n)]
-    cats = [next(i for i, c in enumerate(core.load_profiles()) if kws[0] in c["search"]) for kws in week]
-    assert sorted(cats) == list(range(n))  # za n dní každý obor jednou
-    assert all(kws[1] == core.CANARY_FALLBACK for kws in week)
-    assert core.canary_keywords(start)[0] != core.canary_keywords(start + timedelta(days=6))[0]  # další kolo, jiný dotaz
-
-
-def test_check_portal_falls_back_when_todays_query_is_rare(monkeypatch):
-    full = read("jobs_cz_list.html")
-    def handler(req):
-        if req.url.path == "/robots.txt":
-            return httpx.Response(200, text="")
-        fallback = req.url.params.get("q[]") == core.CANARY_FALLBACK
-        return httpx.Response(200, text=full if fallback else "<html></html>")  # dnešní obor nic nevrátí
-    state, info, _ = _check(monkeypatch, handler)
-    assert state == "ok" and core.CANARY_FALLBACK in info  # vzácný obor sám poplach nespustí
+    assert all(any(cid in u for u in asked) for cid in core.JENPRACE_CZ["city_ids"].values())  # filtr každého města
 
 
 # ---------------------------------------------------------------- denní kontrola jako ostrý běh (check_portal_full)
 def _full(monkeypatch, handler, name="jobs.cz", keywords=("a", "b")):
     monkeypatch.setattr(core, "REQUEST_PAUSE", 0)
     client = httpx.Client(transport=httpx.MockTransport(handler))
-    return core.check_portal_full(client, name, list(keywords))
+    return _real_full(client, name, list(keywords))
 
 
 def test_daily_keywords_cover_every_category_and_rotate():
@@ -1350,3 +1317,15 @@ def test_ico_rule_ignores_portal_footer_and_employer_id():
     assert not d("Vedoucí oddělení nabídek a konstrukce", "").keep  # průmysl, ne retail
     assert d("Manažer prodejny (ž/m)", "").category == CAT["3"]
     assert d("Prodejní specialista Xiaomi", "").category == CAT["4"]
+
+
+def test_duplicate_key_uses_only_the_town():
+    k = lambda place: core._key("Specialista importu a logistiky", "Advantage Consulting, s.r.o.", place)
+    assert k("Pardubice – Pardubice-Staré Město") == k("Pardubice") == k("Svítkov, Pardubice")
+    assert core._key("A", "F", "Hořiněves – Želkovice") == core._key("A", "F", "Hořiněves-Želkovice")
+    assert k("Pardubice") != k("Hradec Králové")
+
+
+def test_newsletter_problem_text_is_not_misleading():
+    t = core.problems_text({"newsletter": "error (žádný z 3 odkazů nešel převést na inzerát)"})
+    assert "sledovacích odkazů" in t and "V kódu není co opravovat" not in t

@@ -1,27 +1,70 @@
 # job-scraper
 
-Osobní nástroj, který automaticky hledá pracovní nabídky na **jobs.cz** a **jenprace.cz**, vyhodnotí je podle mých pravidel a vhodné uloží do databáze v **Notionu**. Shrnutí každého běhu pošle na **Telegram**.
+Osobní nástroj, který za mě hledá práci. Prochází **jobs.cz** a **jenprace.cz** a čte pracovní **newslettery z Gmailu**. Každou nabídku vyhodnotí podle mých pravidel a vhodné uloží do databáze v **Notionu**. Z toho, na co reaguji a co vyřazuji, se sám učí, co hledat a co ne. Když se něco rozbije, dá vědět na **Telegram** a pokusí se to opravit sám.
 
-Projekt jsem postavil s pomocí AI (**Claude Code**): zadával jsem požadavky a pravidla, kontroloval výstupy, testoval na skutečných datech a postupně ladil logiku rozhodování.
+Projekt jsem postavil s pomocí AI (**Claude Code**). Zadával jsem požadavky a pravidla, kontroloval výstupy, testoval na skutečných datech a postupně ladil logiku rozhodování.
 
-## Co skript dělá
+## Jak to funguje
 
-1. **Hledá** na portálech podle seznamu oborů a dotazů v `profese.json` (nebo podle zadaných slov) ve vybraných lokalitách, nanejvýš 14 dní staré nabídky.
-2. **Rozhoduje** o každé nové nabídce v jediné funkci `core.decide()`:
-   - lokalita (výjimka: home office na úrovni kraje / ČR),
-   - blacklist výrazů v názvu (`blacklist.txt`),
-   - tvrdá vyřazení: řidičák jako požadavek, VZV, noční směny, nepřetržitý a třísměnný provoz,
-   - shoda s obory v názvu, případně pravidla podle textu detailu (např. provize, práce na IČO),
-   - každé vyřazení má důvod a zapíše se do auditního logu.
-3. **Ukládá** vhodné nabídky do Notionu (kategorie, skóre, stav „Nový“) a hlídá duplicity – stejná pozice na dvou portálech je jeden řádek, novější inzerát nahradí starší.
-4. **Oznamuje** výsledek běhu (počty nových, vyřazených a podle důvodu) na Telegram.
+```mermaid
+flowchart LR
+    P[jobs.cz, jenprace.cz] -->|scraping po, st, pá| D{core.decide}
+    G[Newslettery v Gmailu] -->|úloha v claude.ai 2× denně| D
+    D -->|vhodná| N[(Notion: stav Nový)]
+    D -->|vyřazená + důvod| L[log vyřazených]
+    N -->|já: Poslán / Pohovor / Vyřazeno| U[učení]
+    R[Reakce v Gmailu] --> U
+    U -->|obory, synonyma| PJ[profese.json]
+    U -->|naučené fráze| BL[blacklist.txt]
+    PJ --> D
+    BL --> D
+```
 
-## Etika a bezpečnost
+### 1. Zdroje nabídek
+- **Portály:** GitHub Actions 3× týdně prohledá jobs.cz a jenprace.cz podle dotazů z `profese.json` ve vybraných lokalitách (Hradec Králové, Pardubice, Rychnov nad Kněžnou, Kostelec nad Orlicí a okolí). Bere nabídky nejvýš 14 dní staré.
+- **Newslettery:** plánovaná úloha v claude.ai (`ULOHA.md`) 2× denně přečte nové newslettery z Gmailu (jenprace.cz, prace.cz, jobs.cz). Nabídky pošle stejnou cestou jako scraping (`scrape.py --vstup`). Ze sledovacích odkazů čte jen adresu přesměrování, cíl neotevírá a osobní tokeny z URL zahodí.
 
+### 2. Rozhodnutí: jediná funkce `core.decide()`
+Každou nabídku posoudí v tomto pořadí:
+1. **lokalita** (výjimka: home office na úrovni kraje nebo ČR),
+2. **blacklist** výrazů v názvu (`blacklist.txt`), ten má vždy přednost,
+3. **tvrdá pravidla**, která se nikdy nemění: řidičák jako požadavek, VZV, noční směny, nepřetržitý a třísměnný provoz,
+4. **obor** podle názvu (`profese.json`, 9 oborů, pořadí = priorita). Název se předtím normalizuje („Asistent/ka“ → „asistent“),
+5. **pravidla podle detailu inzerátu**, např. práce na IČO nebo provize u prodeje.
+
+Každé vyřazení má důvod a zapíše se do logu. Když detail nejde stáhnout, nabídka s oborem v názvu se uloží se štítkem „ručně ověřit“.
+
+### 3. Uložení
+Vhodné nabídky jdou do Notionu (kategorie, skóre, stav „Nový“). Skript hlídá duplicity: stejná pozice na dvou portálech nebo s jinak zapsaným místem je jeden řádek a novější inzerát nahradí starší. Řádků, se kterými už pracuji, se nikdy nedotkne.
+
+### 4. Učení
+Plánovaná úloha se při každém běhu učí ze dvou zdrojů:
+- **Obory** se učí z mých reakcí v Gmailu (odeslané odpovědi a pozvánky na pohovor). Obor reakce se určí podle detailu inzerátu.
+  - Nový obor přibude při aspoň 2 reakcích za 60 dní.
+  - Obor bez reakce za 90 dní se vypne. Když na něj zase zareaguji, vrátí se.
+  - Když reakce do oboru patří, ale regex ji nezachytil, doplní se synonymum.
+- **Blacklist** se učí z Notionu (stav „Vyřazeno“).
+  - Fráze, které opakovaně vyřazuji a nikdy se neobjevily v nabídce, na kterou jsem reagoval, přibudou do naučené sekce `blacklist.txt`.
+  - Ruční položky blacklistu a tvrdá pravidla se automaticky nemění.
+
+Každou změnu nejdřív ověří testy a zkušební běh na vzorcích. Teprve pak se commitne a přijde zpráva na Telegram.
+
+### 5. Hlídání a samooprava
+| Problém | Co se stane |
+|---|---|
+| Portál změní web | Denní kontrola (`healthcheck.py`) to pozná. Claude Code opraví parser, a když projdou testy a nový parser stránku přečte, oprava se sama mergne a pustí se scraping. |
+| Scraping spadne na chybě v kódu | Claude Code podle logu najde příčinu, opraví ji a přidá test. Oprava se mergne a scraping se zopakuje. |
+| Chyba v plánované úloze | Úloha opraví kód sama (hot-fix, nejvýš 2 pokusy). |
+| Chyba prostředí (síť, token, přístup) | Jen zpráva i s návodem. Kód takovou chybu obcházet nesmí. |
+
+Při každé chybě přijde zpráva na Telegram. Běh spuštěný po automatické opravě už další opravu nespouští, aby nevznikla smyčka.
+
+## Etika, bezpečnost a soukromí
 - Skript jen čte: **nikdy neodpovídá na inzeráty** ani nekontaktuje zaměstnavatele.
 - Respektuje `robots.txt` portálů, mezi požadavky dělá pauzu 2 s a posílá poctivý User-Agent.
-- Odesílat data smí jen na API Notionu a Telegramu (hlídáno v kódu i testem).
-- Tokeny jsou jen v `.env` / GitHub Secrets, nikdy v repozitáři.
+- Odesílat data smí jen na API Notionu a Telegramu. Hlídá to kód i test. Tvrdá pravidla a limity hlídá test `test_hard_rules_guard`, který automatické opravy nesmí změnit.
+- Tokeny jsou jen v `.env`, v GitHub Secrets a v prostředí claude.ai, nikdy v repozitáři.
+- Repozitář je veřejný, proto historie reakcí (`reakce.json`) obsahuje jen čísla: datum, typ a obor. Firmy, pozice ani odkazy na moje přihlášky se do repa nedostanou.
 
 ## Spouštění
 
@@ -31,23 +74,30 @@ cp .env.example .env            # doplnit NOTION_TOKEN, NOTION_DATABASE_ID, TELE
 python scrape.py --dry-run      # zkušební běh, nic nezapisuje
 python scrape.py --notify       # ostrý běh: zápis do Notionu + shrnutí na Telegram
 python scrape.py "zákaznická podpora" --dry-run   # hledání jen zadaných slov
+python -m pytest -q             # offline testy (requirements-dev.txt)
 ```
 
+Příkazy pro plánovanou úlohu: `--vstup SOUBOR` (nabídky z newsletteru), `--detail URL`, `--obory [SOUBOR] [--zapsat]`, `--blacklist [SOUBOR] [--zapsat]`, `--zprava TEXT`.
+
 Další způsoby spuštění:
-- **GitHub Actions** (`.github/workflows/scrape.yml`) – automaticky po, st, pá ráno (GitHub běh často zpozdí), ručně přes „Run workflow“.
-- **Kontrola portálů** (`healthcheck.py`, `.github/workflows/healthcheck.yml`) – denně jeden dotaz z každého oboru ve všech městech (jako ostrý běh, jen 1. stránka, bez Notionu). Problém serveru = varování do Telegramu; změna webu = varování a Claude Code navrhne opravu parseru jako pull request ke schválení. Po merge se spustí ostrý scraping.
-- **Telegram bot** (`telegram_bot.py`) – příkaz `/hledej <slova>`.
-- **MCP server** (`mcp_server.py`) – nástroj `run_scrape` pro AI asistenty (např. Claude).
-- **Plánovaná úloha v claude.ai** (`ULOHA.md`) – 2× denně (12 a 21 h) čte z Gmailu nové newslettery (nabídky proženou stejným filtrem a zapíšou do Notionu) a reakce na inzeráty; podle četnosti reakcí sama přidává a vypíná obory v `profese.json` (commit po testech a dry-runu, jedna zpráva do Telegramu). Historie reakcí je v `reakce.json` jen jako čísla (datum, typ, obor).
+- **GitHub Actions:** `scrape.yml` (scraping po, st, pá ráno, ručně přes „Run workflow“) a `healthcheck.yml` (denní kontrola portálů a oprava parseru).
+- **Plánovaná úloha v claude.ai:** postup je v `ULOHA.md`. Potřebuje konektor Gmail, proměnné prostředí a povolenou síť na portály.
+- **Telegram bot** (`telegram_bot.py`): příkaz `/hledej <slova>`.
+- **MCP server** (`mcp_server.py`): nástroj `run_scrape` pro AI asistenty.
 
 ## Struktura
 
 | Soubor | Účel |
 |---|---|
-| `core.py` | veškerá logika: parsery portálů, robots.txt, `decide()`, Notion, Telegram |
-| `profese.json` | obory: dotazy, shoda v názvu, pravidla podle detailu |
-| `blacklist.txt` | výrazy v názvu pozice, které se vždy vyřadí |
+| `core.py` | veškerá logika: parsery portálů, robots.txt, `decide()`, newslettery, učení oborů a blacklistu, Notion, Telegram |
+| `profese.json` | obory: dotazy, shoda v názvu, pravidla podle detailu (mění i učení) |
+| `blacklist.txt` | výrazy v názvu, které se vždy vyřadí (ruční část + naučená sekce) |
+| `reakce.json` | anonymní historie reakcí pro učení oborů |
 | `scrape.py` | příkazová řádka |
-| `ULOHA.md` | prompt plánované úlohy (newslettery, ladění oborů) |
-| `reakce.json` | anonymní historie reakcí pro ladění oborů |
-| `test_core.py` | offline testy (`pytest`) nad uloženými stránkami portálů |
+| `healthcheck.py` | denní kontrola portálů |
+| `ULOHA.md` | postup plánované úlohy v claude.ai |
+| `.github/workflows/` | `scrape.yml`, `healthcheck.yml` |
+| `.github/oprava-portalu.md`, `.github/oprava-padu.md` | zadání pro Claude Code při opravě parseru a pádu |
+| `telegram_bot.py`, `mcp_server.py` | další rozhraní ke scrapingu |
+| `test_core.py`, `tests/fixtures/` | offline testy nad uloženými stránkami portálů |
+| `DENIK.md` | historie běhů a evidence změn pravidel |

@@ -113,7 +113,7 @@ jobs:
 
       - name: Aktuální stránka jako fixture
         # Claude Code nemá povolený shell (cp), proto stránku připraví workflow; stará fixture zůstává
-        # (testy kontroly portálu potřebují stránku s >= HEALTH_MIN_CARDS kartami, parser drží starý layout jako zálohu)
+        # (testy kontroly portálu potřebují stránku s víc kartami, parser drží starý layout jako zálohu)
         run: cp "logs/health/$PORTAL.html" "tests/fixtures/$(echo "$PORTAL" | tr . _)_aktualni.html"
 
       - name: Návrh opravy (Claude Code)
