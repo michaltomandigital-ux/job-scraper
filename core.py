@@ -100,7 +100,8 @@ NONSTOP_RE = re.compile(
     r"provoz\w*\s+24\s*hod|24\s*hodin\w*\s+provoz", re.I)  # holé „Hotline 24/7“ / „nonstop poradna“ jsou benefity, ne směny
 THREE_SHIFT_RE = re.compile(r"třísměnn|tří\s*směnn|\b3\s*směn|tři\s+směn|ve\s+třech\s+směnách", re.I)
 # Řidičské oprávnění: JAKÁKOLIV zmínka vyřadí nabídku (i "výhodou", "vítán", "není podmínkou").
-LICENCE_RE = re.compile(r"řidičsk\w*\s+(průkaz\w*|oprávnění)|řidičák|\bŘP\b|oprávnění\s+k\s+řízení", re.I)
+# „aktivní řidič“ = požadavek řídit (2026-12-01: „Jste aktivním řidičem“ v požadavcích prošlo)
+LICENCE_RE = re.compile(r"řidičsk\w*\s+(průkaz\w*|oprávnění)|řidičák|\bŘP\b|oprávnění\s+k\s+řízení|aktivn\w*\s+řidič", re.I)
 
 # Místo výkonu práce: nabídka se uloží, jen když místo obsahuje některý z těchto výrazů
 # (bez ohledu na velikost písmen; část města např. "Pardubice – Polabiny" projde). Prázdné místo projde.

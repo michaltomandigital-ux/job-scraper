@@ -579,6 +579,9 @@ def test_hard_reason_driving_licence_only_as_requirement():
     assert h("Máte řidičák? Super") == "ridicak"
     assert h("Platné ŘP skupiny B") == "ridicak"
     assert h("Řidič / Řidička\nPrávo") is None  # samotné slovo řidič není oprávnění
+    assert h("Znalost ukrajinštiny\nJste aktivním řidičem\nMísto výkonu práce") == "ridicak"  # jenprace 0d8c66
+    assert h("Aktivní řidič/ka") == "ridicak"
+    assert h("Aktivní řidič výhodou") is None
     assert h("Bude vás zajímat naše řešení zpráv") is None  # "řp" uvnitř slova nesmí chytat
     from bs4 import BeautifulSoup
     html = "<ul><li>Řidičský průkaz sk. B <strong>výhodou</strong></li><li>Angličtina</li></ul>"
