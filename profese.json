@@ -25,7 +25,9 @@
         "^(?!.*(\\bl[34]\\b|senior|expert|architekt|vývojář|developer|sysadmin|administrátor\\w* systém|vedouc|manažer|manager|\\blead\\b))(?=.*\\bl[12]\\b)(?=.*(podpor|support|helpdesk|service desk))",
         "customer (care|service)",
         "klientsk\\w+ (servis|podpor)",
-        "infocentr"
+        "infocentr",
+        "klientsk\\w+ péč",
+        "telefonist"
       ],
       "pravidla": [
         {
@@ -64,8 +66,8 @@
       "title": [
         "administrátor\\w* objednáv|zpracování objednáv",
         "koordinátor\\w* servis",
-        "asistent\\w* prodeje|sales support|podpor\\w* prodeje",
-        "administrativn",
+        "asistent\\w* prodeje|sales support|podpor\\w* (prodeje|obchodu)",
+        "administrativ",
         "back ?-?office",
         "fakturant",
         "asistent\\w* nákupč\\w*|project administrator|projektov\\w+ administrátor",
@@ -102,7 +104,9 @@
       ],
       "title": [
         "zástupc\\w* vedoucí",
-        "vedouc\\w+ (prodejn|směn|úsek)"
+        "vedouc\\w+ (prodejn|směn|úsek)",
+        "zástupc\\w*\\W+vedouc",
+        "vedouc\\w* oddělení(?!.*(výrob|vývoj|\\bit\\b))"
       ],
       "signaly_vypnuto": [
         "(řízení|vedení) (prodejn|týmu|kolektivu|směn|provozovn)",
@@ -120,14 +124,17 @@
         "inside sales",
         "telefonický prodej",
         "prodavač",
-        "prodejce mobilních telefonů"
+        "prodejce mobilních telefonů",
+        "obchodník",
+        "sales manager"
       ],
       "title": [
         "prodejc(?=.*(operátor|\\bo2\\b|t-mobile|vodafone))",
         "prodej\\w* elektron",
         "inside ?sales",
         "telefonick\\w+ prodej|telefonní prodej",
-        "prodejc\\w*[^|]{0,25}(mobiln|\\bict\\b)"
+        "prodejc\\w*[^|]{0,25}(mobiln|\\bict\\b)",
+        "^(?!.*(investiční|finanční|pojišťovací|realit))(?=.*(obchodník|obchodnice|obchodní (konzultant|zástupc|specialist|poradc)|specialist\\w* (prodeje|obchodu)|konzultant\\w* prodeje|sales manager|klientsk\\w+ poradc))"
       ],
       "pravidla": [
         {
@@ -136,6 +143,13 @@
             "proviz",
             "\\bIČO\\b",
             "odchozí\\s+hovor"
+          ]
+        },
+        {
+          "title": "obchodn|sales|poradc|konzultant",
+          "vyradit_pokud_detail": [
+            "\\bIČO\\b",
+            "živnostensk"
           ]
         }
       ],
@@ -155,7 +169,8 @@
       ],
       "title": [
         "skladn",
-        "montáž|montážn"
+        "montáž|montážn",
+        "\\bskladu\\b"
       ],
       "signaly": []
     },

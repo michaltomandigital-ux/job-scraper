@@ -245,6 +245,15 @@ def _licence_hit(text: str) -> str | None:
     return None
 
 
+GENDER_RE = re.compile(r"/\s*-?\w*(?:ka|ky|ce|ice|kyně|ová)\b|/(?:ho|á|ní)\b|\((?:ka|ky|ce)\)", re.I)
+
+
+def norm_title(title: str) -> str:
+    """Název pro shodu s obory a blacklistem: bez přechýlení („Asistent/ka“, „vedoucí/ho“, „Zástupce / zástupkyně“,
+    „Referent(ka)“), jinak regexy čekající mezeru za slovem nesedí."""
+    return re.sub(r"\s+", " ", GENDER_RE.sub("", title)).lower()
+
+
 def hard_hit(text: str) -> tuple[str, str] | None:
     """(kód důvodu, zasažený úryvek) podle tvrdých pravidel (název i detail), jinak None. Dvousměnný provoz projde."""
     snippet = _licence_hit(text)
@@ -299,7 +308,7 @@ def decide(job: "Job", fetch, profiles: list[dict] | None = None, blacklist=()) 
     `fetch()` vrací text detailu (nebo None = nelze ověřit); volá se nejvýš jednou a jen když je detail potřeba.
     `profiles=None` = ruční hledání zadaných slov: bez whitelistu oborů, platí blacklist, lokalita a tvrdá pravidla.
     """
-    title = job.title.lower()
+    title = norm_title(job.title)
     if not place_ok(job.place) and not (HOME_OFFICE_RE.search(job.title) and REGION_PLACE_RE.search(job.place)):
         return Decision(False, "lokalita")
     hit = next((w for w in blacklist if w in title), None)
@@ -336,7 +345,7 @@ def decide(job: "Job", fetch, profiles: list[dict] | None = None, blacklist=()) 
 # ---------------------------------------------------------------- ladění oborů podle reakcí
 def classify(title: str, text: str | None, profiles: list[dict]) -> str:
     """Obor reakce: shoda v názvu, jinak aspoň MIN_SIGNALS signálů v detailu (i vypnutých), jinak ""."""
-    cat = next((c for c in profiles if any(p.search(title.lower()) for p in c["title"])), None)
+    cat = next((c for c in profiles if any(p.search(norm_title(title)) for p in c["title"])), None)
     if cat:
         return cat["nazev"]
     if not text:
