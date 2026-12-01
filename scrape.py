@@ -41,7 +41,16 @@ def main():
         jobs, dropped = core.load_input_jobs(args.vstup)
         for why in dropped:
             print(f"vstup zahozen {why}")
-    res = core.run(args.keywords, dry_run=args.dry_run, jobs=jobs)
+    try:
+        res = core.run(args.keywords, dry_run=args.dry_run, jobs=jobs)
+    except (Exception, SystemExit) as e:  # pád běhu se musí ohlásit (dřív se hlásily jen problémy portálů)
+        if args.notify and not args.dry_run and core.telegram_configured():
+            why = str(e) if isinstance(e, SystemExit) else type(e).__name__  # text httpx chyb může nést URL s tokenem
+            try:
+                core.telegram_send("<b>⚠️ Scraping selhal</b>\n" + html.escape(why, quote=False))
+            except (RuntimeError, httpx.HTTPError):
+                pass
+        raise
     problems = core.portal_problems(res)
     for name, state in res["portals"].items():
         print(f"[{name}] {state}")

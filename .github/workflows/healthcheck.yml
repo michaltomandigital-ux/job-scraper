@@ -86,6 +86,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      actions: write  # po automatickém merge spustí scrape.yml (merge přes GITHUB_TOKEN workflow sám nespustí)
       issues: write  # štítek oprava-portalu
     strategy:
       fail-fast: false
@@ -146,6 +147,7 @@ jobs:
           print(f"Nový parser přečetl z aktuální stránky {len(jobs)} nabídek. Prvních 5:")
           for j in jobs[:5]:
               print(f"- {j.title} | {j.company} | {j.place} | {j.posted} | {j.url}")
+          open("sample_ok", "w").write("1" if jobs and core.quality(jobs)[0] == "ok" else "0")  # karty se čtou celé
           EOF
           cat sample.txt
           [ $t -eq 0 ] && echo "result=ok" >> "$GITHUB_OUTPUT" || echo "result=tests_failed" >> "$GITHUB_OUTPUT"
@@ -178,6 +180,11 @@ jobs:
           url=$(gh pr create $draft --base main --head "$branch" --label oprava-portalu \
                   --title "Oprava parseru $PORTAL (ke schválení)" --body-file body.md)
           echo "url=$url" >> "$GITHUB_OUTPUT"
+          # automatická oprava: testy prošly a nový parser přečte aktuální stránku včetně firmy, místa a data
+          if [ "$RESULT" = "ok" ] && [ "$(cat sample_ok 2>/dev/null)" = "1" ]; then
+            gh pr merge "$url" --squash --delete-branch && gh workflow run scrape.yml -f dry_run=false \
+              && echo "merged=1" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Telegram
         if: always()
@@ -186,10 +193,11 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           RESULT: ${{ steps.verify.outputs.result }}
           URL: ${{ steps.pr.outputs.url }}
+          MERGED: ${{ steps.pr.outputs.merged }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           case "$RESULT" in
-            ok) msg="🛠 Návrh opravy $PORTAL je připravený, testy prošly. Zkontroluj ukázku nabídek v PR a schval merge: $URL" ;;
+            ok) [ "$MERGED" = "1" ] && msg="🛠 Parser $PORTAL po změně webu opraven a automaticky mergnut (testy prošly), ostrý scraping spuštěn: $URL" || msg="🛠 Návrh opravy $PORTAL je připravený, testy prošly. Zkontroluj ukázku nabídek v PR a schval merge: $URL" ;;
             tests_failed) msg="⚠️ Návrh opravy $PORTAL nemá prošlé testy, nemerguj. Je nutný ruční zásah: $URL" ;;
             forbidden) msg="⚠️ Návrh opravy $PORTAL měnil nepovolené soubory, zahozen. Nutný ruční zásah: $RUN" ;;
             *) msg="⚠️ Opravu $PORTAL se nepodařilo navrhnout automaticky. Nutný ruční zásah: $RUN" ;;
