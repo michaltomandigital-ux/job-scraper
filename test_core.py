@@ -1335,3 +1335,18 @@ def test_learn_blacklist_skips_terms_that_are_categories(monkeypatch, tmp_path):
 
 
 _load_bl, _learned = core.load_blacklist, core.learned_blacklist
+
+
+def test_ico_rule_ignores_portal_footer_and_employer_id():
+    """Dry-run 2026-12-01: \\bIČO\\b vyřazovalo každý detail jobs.cz (patička portálu) i IČO zaměstnavatele."""
+    d = lambda t, text: _decide(t, text, profiles=PROFILES)
+    footer = "Náplň práce: péče o klienty.\nTuto stránku vytvořila a provozuje Alma Career Czechia s.r.o., IČO 26441381"
+    assert d("Osobní bankéř/ka - Dobruška", footer).keep
+    assert d("Call Center Operator", footer).keep
+    assert d("Osobní bankéř/ka", "Česká spořitelna, a.s., Praha, IČO: 45244782").keep
+    for text in ("Spolupráce na IČO, provize z obratu.", "Nabízíme práci přes živnost.", "Vhodné pro OSVČ",
+                 "Podmínkou je živnostenský list."):
+        assert d("Obchodník na pobočce", text).reason == "pravidlo", text
+    assert not d("Vedoucí oddělení nabídek a konstrukce", "").keep  # průmysl, ne retail
+    assert d("Manažer prodejny (ž/m)", "").category == CAT["3"]
+    assert d("Prodejní specialista Xiaomi", "").category == CAT["4"]
