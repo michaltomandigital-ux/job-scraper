@@ -37,14 +37,35 @@ def test_parse_cz_date():
     assert core.parse_cz_date("nesmysl", today) is None
 
 
-def test_jobs_cz_parser():
-    jobs = core.parse_jobs_cz(read("jobs_cz_list.html"), today=date(2026, 12, 1))
-    assert len(jobs) == 2
+def test_jobs_cz_parser_legacy_layout():
+    # zmrazená stránka se starým layoutem (SearchResultCard); parser ho drží jako zálohu
+    jobs = core.parse_jobs_cz(read("jobs_cz_list.html"), today=date(2026, 11, 4))
+    assert len(jobs) == 16
     j = jobs[0]
     assert j.portal == "jobs.cz"
-    assert j.title and j.company == "AGROMEX s.r.o." and j.place == "Hořiněves-Želkovice"
-    assert re.fullmatch(r"https://www\.jobs\.cz/nabidka/[\w-]+/", j.url)  # bez ?rps=
-    assert j.posted == date(2026, 11, 27)
+    assert j.title and j.company and j.place
+    assert re.fullmatch(r"https://www\.jobs\.cz/rpd/\d+/", j.url)  # bez ?searchId=
+    assert j.posted == date(2026, 11, 3)
+
+
+NEW_JOBS_CZ_HTML = """
+<article id="advert-1"><h2><a data-testid="advert-link" href="https://www.jobs.cz/rpd/123456/?rps=1">Referent/ka</a></h2>
+<footer><ul>
+<li>Přidáno včera</li>
+<li><span class="accessibility-hidden">Název firmy:</span><span>Firma s.r.o.</span></li>
+<li><span class="accessibility-hidden">Lokalita:</span><span>Hradec Králové</span></li>
+</ul></footer></article>
+"""
+
+
+def test_jobs_cz_parser():
+    jobs = core.parse_jobs_cz(NEW_JOBS_CZ_HTML, today=date(2026, 12, 1))
+    assert len(jobs) == 1
+    j = jobs[0]
+    assert j.portal == "jobs.cz"
+    assert j.title == "Referent/ka" and j.company == "Firma s.r.o." and j.place == "Hradec Králové"
+    assert j.url == "https://www.jobs.cz/rpd/123456/"
+    assert j.posted == date(2026, 11, 30)
 
 
 def test_jenprace_parser_skips_recommended_offers():
