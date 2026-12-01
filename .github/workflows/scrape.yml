@@ -2,8 +2,12 @@ name: scrape
 
 on:
   schedule:
-    # UTC: obden v 6:00 českého času v zimě, 7:00 v létě (liché dny v měsíci; na přelomu 31. -> 1. dva dny po sobě)
-    - cron: "0 5 1-31/2 * *"
+    # UTC: po, st, pá v 6:17 českého času v zimě, 7:17 v létě
+    - cron: "17 5 * * 1,3,5"
+  # po schválení (merge) opravy parseru z healthcheck.yml doběhne ostrý běh (okno MAX_POSTED_DAYS = 14 dní)
+  pull_request:
+    types: [closed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -21,10 +25,16 @@ permissions:
 
 jobs:
   run:
+    # pull_request jen po merge opravy parseru (štítek oprava-portalu); jiné zavřené PR nic nespouští
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.merged && contains(github.event.pull_request.labels.*.name, 'oprava-portalu'))
     runs-on: ubuntu-latest
     timeout-minutes: 90  # běh podle profese.json (30 dotazů x lokality x stránky x pauza 2 s) je dlouhý
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && 'main' || '' }}  # po merge PR běží nad main
 
       - uses: actions/setup-python@v5
         with:

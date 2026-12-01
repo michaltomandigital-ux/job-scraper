@@ -34,7 +34,8 @@ python scrape.py "zákaznická podpora" --dry-run   # hledání jen zadaných sl
 ```
 
 Další způsoby spuštění:
-- **GitHub Actions** (`.github/workflows/scrape.yml`) – automaticky každý druhý den, ručně přes „Run workflow“.
+- **GitHub Actions** (`.github/workflows/scrape.yml`) – automaticky po, st, pá ráno (GitHub běh často zpozdí), ručně přes „Run workflow“.
+- **Kontrola portálů** (`healthcheck.py`, `.github/workflows/healthcheck.yml`) – denně jeden dotaz z každého oboru ve všech městech (jako ostrý běh, jen 1. stránka, bez Notionu). Problém serveru = varování do Telegramu; změna webu = varování a Claude Code navrhne opravu parseru jako pull request ke schválení. Po merge se spustí ostrý scraping.
 - **Telegram bot** (`telegram_bot.py`) – příkaz `/hledej <slova>`.
 - **MCP server** (`mcp_server.py`) – nástroj `run_scrape` pro AI asistenty (např. Claude).
 - **Plánovaná úloha v claude.ai** (`ULOHA.md`) – každou hodinu 7–21 h čte z Gmailu nové newslettery (nabídky proženou stejným filtrem a zapíšou do Notionu) a reakce na inzeráty; podle četnosti reakcí sama přidává a vypíná obory v `profese.json` (commit po testech a dry-runu, jedna zpráva do Telegramu). Historie reakcí je v `reakce.json` jen jako čísla (datum, typ, obor).

@@ -41,6 +41,7 @@ def main():
         for why in dropped:
             print(f"vstup zahozen {why}")
     res = core.run(args.keywords, dry_run=args.dry_run, jobs=jobs)
+    problems = core.portal_problems(res)
     for name, state in res["portals"].items():
         print(f"[{name}] {state}")
     print("\n" + core.summary(res, args.dry_run))
@@ -58,9 +59,17 @@ def main():
             try:
                 core.notify_done(res)
                 print("Telegram: oznámení o dokončení odesláno")
+                if problems:
+                    core.notify_problems(problems)
+                    print("Telegram: varování o portálu odesláno")
             except (RuntimeError, httpx.HTTPError) as e:  # data v Notionu už jsou; text httpx chyby může nést URL s tokenem
                 print(f"Telegram: oznámení selhalo ({e if isinstance(e, RuntimeError) else type(e).__name__})")
 
+    if problems:  # nenulový kód: workflow v GitHub Actions zčervená a GitHub pošle e-mail
+        print("\nVAROVÁNÍ:\n" + core.problems_text(problems))
+        return 1
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
