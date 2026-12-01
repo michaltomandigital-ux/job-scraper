@@ -62,10 +62,12 @@ JOBS_CZ = {
     "name": "jobs.cz",
     "base": "https://www.jobs.cz",
     "search": "https://www.jobs.cz/prace/{city_slug}/?q%5B%5D={kw}&page={page}",
-    "card": "article.SearchResultCard",
-    "link": "a.SearchResultCard__titleLink",
-    "status": ".SearchResultCard__status",
+    # od 12/2026 Next.js, hashované třídy -> data-testid / id; starý layout (SearchResultCard) zůstává jako záloha
+    "card": "article[id^=advert-], article.SearchResultCard",
+    "link": "a[data-testid=advert-link], a.SearchResultCard__titleLink",
+    "status": "footer li, .SearchResultCard__status",
     "footer_items": "li.SearchResultCard__footerItem",
+    "fields": "li:has(> .accessibility-hidden)",  # <li><span skrytý popisek>Lokalita:</span><span>hodnota</span></li>
 }
 
 JENPRACE_CZ = {
@@ -368,14 +370,19 @@ def parse_jobs_cz(html: str, today: date | None = None) -> list[Job]:
         if not a or not a.get("href"):
             continue
         href = urljoin(JOBS_CZ["base"], a["href"])
-        m = re.search(r"/rpd/(\d+)", href)
-        url = f"{JOBS_CZ['base']}/rpd/{m.group(1)}/" if m else href  # bez /rpd/ zůstává query (nese ID)
+        m = re.search(r"/(rpd|nabidka)/([\w-]+)", href)
+        url = f"{JOBS_CZ['base']}/{m.group(1)}/{m.group(2)}/" if m else href  # bez /rpd/ a /nabidka/ zůstává query (nese ID)
         items = [li.get_text(" ", strip=True) for li in card.select(JOBS_CZ["footer_items"])]
+        fields = {}
+        for li in card.select(JOBS_CZ["fields"]):
+            spans = li.find_all("span", recursive=False)
+            if len(spans) > 1:
+                fields[spans[0].get_text(strip=True).rstrip(":")] = spans[1].get_text(" ", strip=True)
         st = card.select_one(JOBS_CZ["status"])
         jobs.append(Job(
             title=a.get_text(strip=True),
-            company=items[0] if items else "",
-            place=items[1] if len(items) > 1 else "",
+            company=fields.get("Název firmy") or (items[0] if items else ""),
+            place=fields.get("Lokalita") or (items[1] if len(items) > 1 else ""),
             portal=JOBS_CZ["name"],
             url=url,
             posted=parse_cz_date(st.get_text(" ", strip=True), today) if st else None,

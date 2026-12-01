@@ -35,13 +35,13 @@ def test_parse_cz_date():
 
 
 def test_jobs_cz_parser():
-    jobs = core.parse_jobs_cz(read("jobs_cz_list.html"), today=date(2026, 11, 4))
-    assert len(jobs) == 16
+    jobs = core.parse_jobs_cz(read("jobs_cz_list.html"), today=date(2026, 12, 1))
+    assert len(jobs) == 2
     j = jobs[0]
     assert j.portal == "jobs.cz"
-    assert j.title and j.company and j.place
-    assert re.fullmatch(r"https://www\.jobs\.cz/rpd/\d+/", j.url)  # bez ?searchId=
-    assert j.posted == date(2026, 11, 3)
+    assert j.title and j.company == "AGROMEX s.r.o." and j.place == "Hořiněves-Želkovice"
+    assert re.fullmatch(r"https://www\.jobs\.cz/nabidka/[\w-]+/", j.url)  # bez ?rps=
+    assert j.posted == date(2026, 11, 27)
 
 
 def test_jenprace_parser_skips_recommended_offers():
