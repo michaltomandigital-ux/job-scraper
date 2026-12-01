@@ -1,6 +1,6 @@
 # Job-Finder
 
-Minimální Python scraper pracovních nabídek. Cíl je JEDNODUCHOST: žádné zbytečné vrstvy, žádný registr pluginů, žádný konfigurační framework. Jediná konfigurace jsou dva datové soubory (`profese.json`, `blacklist.txt`), jediný stav na disku je `logs/` (audit a skip-list vyřazených) a zámek `.run.lock`. Nepřidávej funkce, které uživatel nezadal.
+Minimální Python scraper pracovních nabídek. Cíl je JEDNODUCHOST: žádné zbytečné vrstvy, žádný registr pluginů, žádný konfigurační framework. Jediná konfigurace jsou dva datové soubory (`profese.json`, `blacklist.txt`), stav na disku je `logs/` (audit a skip-list vyřazených), zámek `.run.lock` a anonymní historie reakcí `reakce.json` (jen datum, typ, obor; repo je VEŘEJNÉ, firmy, pozice ani URL reakcí do něj nikdy nepatří). Nepřidávej funkce, které uživatel nezadal.
 
 Stav, historie běhů, evidence změn slovníku a technické detaily portálů jsou v `DENIK.md` (tady je jen zadání a pravidla).
 
@@ -9,12 +9,14 @@ Stav, historie běhů, evidence změn slovníku a technické detaily portálů j
 - POST jen na `api.notion.com` a `api.telegram.org` (vše přes `core._send`, který hlídá hostitele; PATCH jen `api.notion.com`). Na domény portálů nikdy POST.
 - Respektovat robots.txt portálu (stáhne se jednou před hledáním, kontroluje se KAŽDÉ URL). Zakázané URL se přeskočí; když je zakázáno vše → `robots_disallowed`. Nikdy neobcházet (ani jiným User-Agentem).
 - Pauza min. 2 s mezi požadavky na portál (`REQUEST_PAUSE`), poctivý User-Agent (jen ASCII).
+- Sledovací odkazy z newsletterů (`REDIRECT_LINKS`) jen GET bez následování přesměrování (čte se hlavička Location); cíl se použije jen když je to detail inzerátu na `INPUT_HOSTS`, query (osobní tokeny) se zahodí. Odkazy na odhlášení/kritéria se nikdy neotevírají.
+- Tvrdá pravidla hlídá `test_hard_rules_guard`; automatický hot-fix ho nesmí měnit.
 - Žádná tajemství v kódu. `NOTION_TOKEN`, `NOTION_DATABASE_ID`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` jen v `.env` (v `.gitignore`). `.env.example` zůstává BEZ hodnot. Tokeny nikdy nevypisuj do chatu ani do chyb (neloguj URL Telegramu).
 - Limity `MAX_POSTED_DAYS=14` a `MAX_PAGES=5` nezvyšovat.
 - Nula výsledků při HTTP 200 na všech portálových dotazech = `layout_changed` (upozornit). Jedna chyba portálu nesmí shodit ostatní.
 
 ## Zadání (co scraper dělá)
-- Portály: jobs.cz, jenprace.cz. Lokality (`CITIES`, `PLACE_WORDS`): Hradec Králové, Pardubice, Rychnov nad Kněžnou, Kostelec nad Orlicí a obce kolem nich (od 24. 11. i Holice, Býšť). Výjimka: v NÁZVU „home office / práce z domova / remote“ projde místo jen na úrovni kraje nebo celé ČR (`HOME_OFFICE_RE`, `REGION_PLACE_RE`). Rozšíření okolí jen na zadání.
+- Portály: jobs.cz, jenprace.cz (scraping v GitHub Actions, obden). Navíc nabídky z newsletterů v Gmailu (jenprace.cz, prace.cz, jobs.cz): plánovaná úloha v claude.ai podle `ULOHA.md` je sepíše do JSON a `py scrape.py --vstup soubor.json` je pošle stejnou cestou (`decide`, deduplikace, Notion) jako scraping; portály se přitom neprohledávají. Lokality (`CITIES`, `PLACE_WORDS`): Hradec Králové, Pardubice, Rychnov nad Kněžnou, Kostelec nad Orlicí a obce kolem nich (od 24. 11. i Holice, Býšť). Výjimka: v NÁZVU „home office / práce z domova / remote“ projde místo jen na úrovni kraje nebo celé ČR (`HOME_OFFICE_RE`, `REGION_PLACE_RE`). Rozšíření okolí jen na zadání.
 - Obory a profese: `profese.json`, 6 kategorií, pořadí = priorita (1 zákaznická podpora, 2 back office, 3 retail management, 4 prodej, 5 ostatní – sklad, montáž, 6 práce s AI). Každá má `search` (dotazy na portály), `title` (shoda v názvu), `signaly` (shoda v detailu u pozic bez shody v názvu; stačí `MIN_SIGNALS` různých; od 24. 11. VYPNUTO, seznamy leží v `signaly_vypnuto`, zapnutí = přejmenovat zpět na `signaly`, důvod viz DENIK.md) a volitelná `pravidla` (vyřadit pozici s daným názvem, když detail obsahuje výraz: fakturant při účetních pojmech, prodej a call centrum při provizi/IČO/odchozích hovorech). Změna oborů = úprava tohoto souboru, ne kódu.
 - `py scrape.py` bez slov hledá podle `profese.json` (whitelist). Se zadanými slovy (`/hledej`, MCP) hledá jen je a whitelist se neuplatní; blacklist, lokalita a tvrdá pravidla platí vždy.
 - Blacklist: `blacklist.txt`, výrazy v NÁZVU, vyřadí vždy a nic ho nepřebije (kuchař, recepční, řidič, finanční poradce, f2f…). Aktualizuje se ručně (viz Pravidla pro Claude), nikdy automaticky.
@@ -29,16 +31,18 @@ Stav, historie běhů, evidence změn slovníku a technické detaily portálů j
 ## Pravidla pro Claude (úprava slovníku)
 - Na výslovný pokyn „přidej X na blacklist“ přidej slovo do `blacklist.txt`: malými písmeny, kmen slova, jedna položka na řádek, bez duplicit (ověř grepem; když je slovo v `profese.json` jako název oboru, upozorni na rozpor místo přidání).
 - Přidej řádek s příkladem názvu do `test_decide_title_rules_without_profiles` v `test_core.py`, pusť `py -m pytest -q -k decide` a zapiš řádek do evidence v `DENIK.md` (datum, slovo, důvod).
-- Změny `profese.json` (nový obor, synonymum, signál, pravidlo) a regexů jen na výslovné zadání.
+- Změny `profese.json` (nový obor, synonymum, signál, pravidlo) a regexů jen na výslovné zadání. VÝJIMKA (zadání uživatele 2026-12-01): plánovaná úloha (`ULOHA.md`) obory sama přidává a vypíná podle reakcí v Gmailu (`core.learn`, `obory_zmeny`: nový obor při ≥ 2 reakcích za 60 dní, vypnutí oboru bez reakce za 90 dní, když reakcí bylo ≥ 10; vypnuté leží v `kategorie_vypnuto` a vrací se po nové reakci). Commit do `main` jen po pytestu a dry-runu na vzorcích, jedna zpráva do Telegramu. Blacklist zůstává ruční.
 - Návrhy: po ostrém běhu smíš z uložených nabídek navrhnout slova k blacklistu s příkladem názvu. Přidej je ALE AŽ PO potvrzení uživatele.
 
 ## Soubory
 - `core.py` – veškerá logika: konstanty/selektory, parsery portálů, robots, `decide()` + načítání `profese.json`/`blacklist.txt`, Notion klient (raw httpx, zápis pod `data_source_id`), Telegram, `run()`.
 - `profese.json`, `blacklist.txt` – data rozhodování (viz Zadání).
-- `scrape.py` – CLI: `py scrape.py [slova...] [--dry-run] [--notify]`.
+- `scrape.py` – CLI: `py scrape.py [slova...] [--dry-run] [--notify]`; pro úlohu `--vstup SOUBOR`, `--detail URL`, `--obory [NOVE] [--zapsat]`, `--zprava TEXT`.
 - `mcp_server.py` – tenký MCP server, jediný nástroj `run_scrape(keywords, dry_run)` (mcp 2.x, `MCPServer`; prázdná slova = profese).
 - `telegram_bot.py` – long polling, reaguje JEN na `TELEGRAM_CHAT_ID`, jen `/hledej <slova>`; spouští pouze scraping a posílá jen shrnutí (žádný výčet nabídek).
-- `test_core.py` + `tests/fixtures/` – offline testy (`py -m pytest`), vč. hlídání POST mimo povolené hosty a platnosti `profese.json`.
+- `test_core.py` + `tests/fixtures/` – offline testy (`py -m pytest`), vč. hlídání POST mimo povolené hosty a platnosti `profese.json`. Chování filtru se testuje na zmrazené kopii `tests/fixtures/profese.json` (dodávaný soubor mění automatika); při ručním zadání změny oborů ji aktualizuj taky.
+- `ULOHA.md` – prompt plánované úlohy v claude.ai (newslettery, ladění oborů, hot-fix).
+- `reakce.json` – anonymní historie reakcí pro ladění oborů (zapisuje `py scrape.py --obory NOVE --zapsat`).
 - `DENIK.md` – stav, historie běhů, evidence změn slovníku, technické poznámky k portálům.
 
 ## Spouštění

@@ -119,6 +119,17 @@ REASON_LABELS = {
 }
 TRANSIENT_REASONS = {"detail_nedostupny"}  # dočasné: nelogovat do skip-listu, příště se vyhodnotí znovu
 
+# newslettery z Gmailu (vstup ze souboru, `--vstup`): jen detaily těchto portálů
+INPUT_HOSTS = {"www.jobs.cz": "jobs.cz", "www.jenprace.cz": "jenprace.cz", "www.prace.cz": "prace.cz"}
+# sledovací odkazy newsletterů: přečte se jen hlavička Location (přesměrování se NIKDY nenásleduje)
+REDIRECT_LINKS = {"www.jenprace.cz": "/newsletter/go", "r.emailing2.prace.cz": "/tr/cl/"}
+OFFER_PATH_RE = re.compile(r"^/(rpd/\d+|nabidka/[\w-]+)")  # jen detail inzerátu (ne odhlášení apod.)
+
+# ladění oborů podle reakcí (reakce.json, `--obory`)
+REACTIONS_FILE = ROOT / "reakce.json"
+LEARN_ADD_DAYS, LEARN_ADD_MIN = 60, 2  # nový obor: aspoň 2 reakce za 60 dní
+LEARN_OFF_DAYS, LEARN_OFF_MIN_TOTAL = 90, 10  # vypnout obor bez reakce za 90 dní (když reakcí celkem >= 10)
+
 CZ_MONTHS = {
     "ledna": 1, "února": 2, "března": 3, "dubna": 4, "května": 5, "června": 6,
     "července": 7, "srpna": 8, "září": 9, "října": 10, "listopadu": 11, "prosince": 12,
@@ -241,15 +252,18 @@ def hard_reason(text: str) -> str | None:
     return hit[0] if hit else None
 
 
-def load_profiles(path: Path = PROFILES_FILE) -> list[dict]:
-    """Kategorie z profese.json (pořadí = priorita) s předkompilovanými výrazy."""
+def load_profiles(path: Path = PROFILES_FILE, vypnute: bool = False) -> list[dict]:
+    """Kategorie z profese.json (pořadí = priorita) s předkompilovanými výrazy.
+    `vypnute=True` přidá na konec i `kategorie_vypnuto` (jen pro ladění oborů, `classify`)."""
     comp = lambda items: [re.compile(p, re.I) for p in items]
     data = json.loads(Path(path).read_text(encoding="utf-8"))
+    cats = data["kategorie"] + (data.get("kategorie_vypnuto", []) if vypnute else [])
     return [{"nazev": c["nazev"], "search": c["search"], "title": comp(c["title"]),
              "signaly": comp(c.get("signaly", [])),
+             "signaly_vse": comp(c.get("signaly", []) + c.get("signaly_vypnuto", [])),
              "pravidla": [{"title": re.compile(r["title"], re.I), "vyradit": comp(r["vyradit_pokud_detail"])}
                           for r in c.get("pravidla", [])]}
-            for c in data["kategorie"]]
+            for c in cats]
 
 
 def load_blacklist(path: Path = BLACKLIST_FILE) -> list[str]:
@@ -304,6 +318,132 @@ def decide(job: "Job", fetch, profiles: list[dict] | None = None, blacklist=()) 
     if hits >= MIN_SIGNALS:
         return Decision(True, "ok", best["nazev"], hits, "detail")
     return Decision(False, "bez_shody")
+
+
+# ---------------------------------------------------------------- ladění oborů podle reakcí
+def classify(title: str, text: str | None, profiles: list[dict]) -> str:
+    """Obor reakce: shoda v názvu, jinak aspoň MIN_SIGNALS signálů v detailu (i vypnutých), jinak ""."""
+    cat = next((c for c in profiles if any(p.search(title.lower()) for p in c["title"])), None)
+    if cat:
+        return cat["nazev"]
+    if not text:
+        return ""
+    hits, best = max(((sum(1 for p in c["signaly_vse"] if p.search(text)), c) for c in profiles), key=lambda x: x[0])
+    return best["nazev"] if hits >= MIN_SIGNALS else ""
+
+
+def obory_zmeny(reakce: list[dict], aktivni: list[str], vypnute: list[str], today: date | None = None) -> dict:
+    """Deterministická pravidla nad reakcemi -> {"pridat": [...], "zapnout": [...], "vypnout": [...]}."""
+    today = today or date.today()
+    since = lambda days: (today - timedelta(days=days)).isoformat()
+    recent_add = [r for r in reakce if r["datum"] >= since(LEARN_ADD_DAYS)]
+    recent_off = [r for r in reakce if r["datum"] >= since(LEARN_OFF_DAYS)]
+    navrhy: dict[str, int] = {}
+    for r in recent_add:
+        if not r.get("kategorie") and r.get("navrh_oboru"):
+            navrhy[r["navrh_oboru"]] = navrhy.get(r["navrh_oboru"], 0) + 1
+    used = {r.get("kategorie") for r in recent_off}
+    enough_history = bool(reakce) and min(r["datum"] for r in reakce) <= since(LEARN_OFF_DAYS)
+    return {
+        "pridat": [{"obor": k, "pocet": v} for k, v in navrhy.items() if v >= LEARN_ADD_MIN],
+        "zapnout": [c for c in vypnute if any(r.get("kategorie") == c for r in recent_add)],
+        "vypnout": [c for c in aktivni if c not in used]
+                   if enough_history and len(recent_off) >= LEARN_OFF_MIN_TOTAL else [],
+    }
+
+
+def apply_obory(zmeny: dict, path: Path = PROFILES_FILE) -> bool:
+    """Přesune kategorie mezi `kategorie` a `kategorie_vypnuto` (vratné). Nové obory píše agent ručně. True = změna."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    on, off = data["kategorie"], data.setdefault("kategorie_vypnuto", [])
+    moved = False
+    for src, dst, names in ((on, off, zmeny.get("vypnout", [])), (off, on, zmeny.get("zapnout", []))):
+        for c in [c for c in src if c["nazev"] in names]:
+            src.remove(c)
+            dst.append(c)
+            moved = True
+    if not moved:
+        return False
+    on.sort(key=lambda c: int(c["nazev"].split()[0]))  # pořadí = priorita (číslo v názvu)
+    Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return True
+
+
+REACTION_KEYS = ("datum", "typ", "kategorie", "navrh_oboru")  # jediné, co jde do veřejného repa (žádná firma ani pozice)
+
+
+def learn(nove_path: str | None, zapsat: bool) -> dict:
+    """Ladění oborů. `nove_path` = nové reakce z Gmailu [{datum, typ, nazev, url, ...}] v souboru MIMO repo:
+    nezařazeným se stáhne detail (jednou) a určí obor, výsledek se zapíše zpět do souboru (agent pak doplní
+    `kategorie` ručně nebo `navrh_oboru`). `zapsat` = připsat je anonymně do reakce.json a vypnout/zapnout obory."""
+    stored = json.loads(REACTIONS_FILE.read_text(encoding="utf-8")) if REACTIONS_FILE.exists() else []
+    nove = json.loads(Path(nove_path).read_text(encoding="utf-8")) if nove_path else []
+    profiles = load_profiles(vypnute=True)
+    names = [c["nazev"] for c in profiles]
+    with httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=30, follow_redirects=True) as c:
+        cache: dict = {}
+        for r in nove:
+            if "kategorie" not in r:  # detail se stahuje jen jednou
+                text = fetch_detail_text(c, Job("", "", "", "", r["url"]), cache) if r.get("url") else None
+                r["kategorie"], r["zdroj"] = classify(r["nazev"], text, profiles), "detail" if text else "název"
+            elif not r["kategorie"]:  # mezitím mohl přibýt obor
+                r["kategorie"] = classify(r["nazev"], None, profiles)
+    for r in stored:  # uložené reakce nemají název: navržený obor se přiřadí podle jména kategorie
+        if not r["kategorie"] and r.get("navrh_oboru"):
+            r["kategorie"] = next((n for n in names if r["navrh_oboru"] in n), "")
+    if nove_path:
+        Path(nove_path).write_text(json.dumps(nove, ensure_ascii=False, indent=1), encoding="utf-8")
+    reakce = stored + [{k: r.get(k, "") for k in REACTION_KEYS} for r in nove]
+    aktivni = [c["nazev"] for c in load_profiles()]
+    zmeny = obory_zmeny(reakce, aktivni, [n for n in names if n not in aktivni])
+    zmeny["bez_navrhu"] = [r["nazev"] for r in nove if not r["kategorie"] and not r.get("navrh_oboru")]
+    # kontrola po přidání oboru: reakce, kvůli kterým vznikl, musí jeho `title` zachytit (jinak chybný regex)
+    zmeny["nesedi"] = [r["nazev"] for r in nove if not r["kategorie"] and any(r.get("navrh_oboru") and r["navrh_oboru"] in n for n in names)]
+    zmeny["zapsano"] = False
+    if zapsat:
+        reakce.sort(key=lambda r: r["datum"])
+        REACTIONS_FILE.write_text(json.dumps(reakce, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        zmeny["zapsano"] = apply_obory(zmeny)
+    return zmeny
+
+
+# ---------------------------------------------------------------- newslettery (vstup ze souboru)
+def load_input_jobs(path: Path) -> tuple[list[Job], list[str]]:
+    """JSON [{title, company, place, url}] od agenta (hranice důvěry) -> (nabídky, důvody zahozených položek)."""
+    jobs, dropped = [], []
+    for i, it in enumerate(json.loads(Path(path).read_text(encoding="utf-8"))):
+        if not isinstance(it, dict) or not all(isinstance(it.get(k), str) for k in ("title", "company", "place", "url")):
+            dropped.append(f"#{i}: chybí pole")
+            continue
+        u = urlparse(it["url"])
+        host = u.hostname or ""
+        if u.scheme != "https" or (host not in INPUT_HOSTS and host not in REDIRECT_LINKS):
+            dropped.append(f"#{i}: nepovolený odkaz ({host})")
+            continue
+        jobs.append(Job(it["title"].strip(), it["company"].strip(), it["place"].strip(),
+                        INPUT_HOSTS.get(host, "newsletter"), it["url"]))
+    return jobs, dropped
+
+
+def resolve_offer_url(client: httpx.Client, url: str, robots_cache: dict) -> str | None:
+    """Sledovací odkaz newsletteru -> čistá URL detailu (bez query). Přímý odkaz jen očistí. None = nepoužitelné."""
+    u = urlparse(url)
+    if u.hostname in REDIRECT_LINKS and u.path.startswith(REDIRECT_LINKS[u.hostname]):
+        try:
+            if u.netloc not in robots_cache:
+                robots_cache[u.netloc] = robots_parser(client, f"{u.scheme}://{u.netloc}")
+            if not robots_cache[u.netloc].can_fetch(USER_AGENT, url):
+                return None
+            time.sleep(REQUEST_PAUSE)
+            r = client.get(url, follow_redirects=False)  # jen Location; cíl (i případné odhlášení) se neotevírá
+        except httpx.HTTPError:
+            return None
+        u = urlparse(urljoin(url, r.headers.get("location", "")))
+    if u.scheme != "https" or u.hostname not in INPUT_HOSTS or not OFFER_PATH_RE.match(u.path):
+        return None
+    m = re.match(r"/rpd/(\d+)", u.path)
+    path = f"/rpd/{m.group(1)}/" if m else u.path  # stejný tvar jako parse_jobs_cz (deduplikace podle URL)
+    return f"https://{u.hostname}{path}"  # query nese osobní tokeny (emailToken, sid)
 
 
 def load_recent_rejects(today: date | None = None) -> set[str]:
@@ -684,39 +824,51 @@ def _run_lock():
         LOCK_FILE.unlink(missing_ok=True)
 
 
-def run(keywords: list[str] | None, dry_run: bool = False) -> dict:
+def run(keywords: list[str] | None, dry_run: bool = False, jobs: list[Job] | None = None) -> dict:
     """Vrací {'new': [Job], 'skipped_existing': int, 'excluded': {důvod: počet}, 'portals': {name: stav}, ...}.
 
     Ostrý běh drží zámek. Bez klíčových slov se hledá podle profese.json (whitelist oborů, signály z detailu);
-    se zadanými slovy se hledá jen podle nich a whitelist se neuplatní (blacklist, lokalita a tvrdá pravidla platí vždy)."""
+    se zadanými slovy se hledá jen podle nich a whitelist se neuplatní (blacklist, lokalita a tvrdá pravidla platí vždy).
+    `jobs` = nabídky z newsletteru: portály se neprohledávají, rozhoduje se podle profese.json stejně jako u scrapingu."""
     if dry_run:  # jen čtení, zámek netřeba
-        return _run(keywords, dry_run)
+        return _run(keywords, dry_run, jobs)
     with _run_lock():
-        return _run(keywords, dry_run)
+        return _run(keywords, dry_run, jobs)
 
 
-def _run(keywords: list[str] | None, dry_run: bool) -> dict:
+def _run(keywords: list[str] | None, dry_run: bool, jobs: list[Job] | None = None) -> dict:
     load_dotenv()
     token, db_id = os.getenv("NOTION_TOKEN"), os.getenv("NOTION_DATABASE_ID")
     if not token or not db_id:
         raise SystemExit("Chybí NOTION_TOKEN nebo NOTION_DATABASE_ID v .env")
     notion = Notion(token, db_id)  # kontrola schématu i ve --dry-run (jen čtení)
     try:
-        return _process(notion, keywords, dry_run)
+        return _process(notion, keywords, dry_run, jobs)
     finally:
         notion.close()
 
 
-def _process(notion: Notion, keywords: list[str] | None, dry_run: bool) -> dict:
-    profiles = None if keywords else load_profiles()
+def _process(notion: Notion, keywords: list[str] | None, dry_run: bool, jobs: list[Job] | None = None) -> dict:
+    profiles = None if keywords and jobs is None else load_profiles()
     keywords = keywords or search_keywords(profiles)
     blacklist = load_blacklist()
     result = {"new": [], "skipped_existing": 0, "skipped_rejected": 0, "excluded": {}, "from_detail": 0,
               "missing_columns": [c for c in OPTIONAL_COLS if c not in getattr(notion, "optional", OPTIONAL_COLS)],
               "portals": {}}
     candidates: dict[str, Job] = {}
+    robots_cache: dict = {}
     with httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=30, follow_redirects=True) as client:
-        for name in PORTALS:
+        if jobs is not None:  # newsletter: sledovací odkazy -> čisté URL detailu, portály se neprohledávají
+            bad = 0
+            for j in jobs:
+                url = resolve_offer_url(client, j.url, robots_cache)
+                if url:
+                    j.url, j.portal = url, INPUT_HOSTS[urlparse(url).hostname]
+                    candidates[url] = j
+                else:
+                    bad += 1
+            result["portals"]["newsletter"] = f"ok ({len(candidates)})" + (f", {bad} odkazů nepoužitelných" if bad else "")
+        for name in PORTALS if jobs is None else ():
             try:
                 jobs, failed = search_portal(client, name, keywords)
                 result["portals"][name] = f"ok ({len(jobs)})" + (f", {failed} dotazů selhalo" if failed else "")
@@ -745,7 +897,6 @@ def _process(notion: Notion, keywords: list[str] | None, dry_run: bool) -> dict:
     # --dry-run vyhodnotí vše znovu (ladění pravidel); ostrý běh přeskočí nedávno vyřazené (nestahuje detail znovu)
     recent_rejects = set() if dry_run else load_recent_rejects()
     reject_rows: list[list[str]] = []
-    robots_cache: dict = {}
     with httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=30, follow_redirects=True) as client:
         for j in candidates.values():
             key = _key(j.title, j.company, j.place)

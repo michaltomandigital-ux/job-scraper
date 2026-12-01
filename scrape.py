@@ -1,5 +1,9 @@
-"""CLI: py scrape.py [--dry-run] [--notify]  (podle profese.json)  nebo  py scrape.py "python" "analytik" [--dry-run] [--notify]"""
+"""CLI: py scrape.py [--dry-run] [--notify]  (podle profese.json)  nebo  py scrape.py "python" "analytik" [--dry-run] [--notify]
+
+Plánovaná úloha (ULOHA.md): --vstup vstup.json (nabídky z newsletteru), --detail URL, --obory [NOVE] [--zapsat], --zprava TEXT."""
 import argparse
+import html
+import json
 
 import httpx
 
@@ -11,9 +15,32 @@ def main():
     ap.add_argument("keywords", nargs="*", help="klíčová slova (hledá se každé zvlášť); bez nich se hledá podle profese.json")
     ap.add_argument("--dry-run", action="store_true", help="nic nezapisovat, jen vypsat")
     ap.add_argument("--notify", action="store_true", help="po dokončení poslat do Telegramu oznámení se shrnutím")
+    ap.add_argument("--vstup", metavar="SOUBOR", help="nabídky z newsletteru (JSON [{title, company, place, url}]) místo portálů")
+    ap.add_argument("--detail", metavar="URL", help="jen vypsat text detailu inzerátu (robots + pauza)")
+    ap.add_argument("--obory", nargs="?", const="", metavar="NOVE", help="ladění oborů: zařadí nové reakce ze souboru NOVE "
+                    "(JSON, mimo repo) a vypíše změny oborů; s --zapsat je anonymně připíše do reakce.json")
+    ap.add_argument("--zapsat", action="store_true", help="s --obory: zapsat reakce a vypnout/zapnout obory v profese.json")
+    ap.add_argument("--zprava", metavar="TEXT", help="jen poslat zprávu do Telegramu")
     args = ap.parse_args()
 
-    res = core.run(args.keywords, dry_run=args.dry_run)
+    if args.detail:
+        with httpx.Client(headers={"User-Agent": core.USER_AGENT}, timeout=30, follow_redirects=True) as c:
+            print(core.fetch_detail_text(c, core.Job("", "", "", "", args.detail), {}) or "(detail nedostupný)")
+        return
+    if args.obory is not None:
+        print(json.dumps(core.learn(args.obory or None, args.zapsat), ensure_ascii=False, indent=1))
+        return
+    if args.zprava:
+        core.load_dotenv()
+        core.telegram_send(html.escape(args.zprava, quote=False))
+        return
+
+    jobs = None
+    if args.vstup:
+        jobs, dropped = core.load_input_jobs(args.vstup)
+        for why in dropped:
+            print(f"vstup zahozen {why}")
+    res = core.run(args.keywords, dry_run=args.dry_run, jobs=jobs)
     for name, state in res["portals"].items():
         print(f"[{name}] {state}")
     print("\n" + core.summary(res, args.dry_run))
