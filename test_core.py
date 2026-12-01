@@ -322,6 +322,15 @@ def test_night_shift_in_detail_excluded(monkeypatch):
     assert res["excluded"] == {"noc": 1} and res["new"] == [] and n.created == []
 
 
+def test_vzv_includes_reach_truck():
+    """Komentář uživatele u „Skladník/retrakář“: „Zkušenosti s řízením retraku podmínkou“ (retrak = druh VZV)."""
+    h = _hard
+    assert h("Skladník/retrakář Týniště nad Orlicí") == "vzv"
+    assert h("Požadujeme\nZkušenosti s řízením retraku podmínkou") == "vzv"
+    assert h("Obsluha čelního vozíku") == "vzv"
+    assert h("Retail manager prodejny") is None  # „retail“ není retrak
+
+
 def test_vzv_in_detail_excluded_even_as_advantage(monkeypatch):
     n = _FakeNotion()
     res = _run(monkeypatch, n, False, detail="Požadujeme\nOprávnění VZV výhodou")
@@ -1291,6 +1300,7 @@ def test_learn_blacklist_skips_terms_that_are_categories(monkeypatch, tmp_path):
     class N:
         def __init__(self, *a): pass
         def load_rows(self): return rows
+        def comments(self, pid): return None  # bez oprávnění Read comments
         def close(self): pass
     monkeypatch.setattr(core, "Notion", N)
     monkeypatch.setenv("NOTION_TOKEN", "t"); monkeypatch.setenv("NOTION_DATABASE_ID", "d")
@@ -1300,6 +1310,7 @@ def test_learn_blacklist_skips_terms_that_are_categories(monkeypatch, tmp_path):
     monkeypatch.setattr(core, "load_blacklist", lambda path=bl: _load_bl(path))
     monkeypatch.setattr(core, "learned_blacklist", lambda path=bl: _learned(path))
     z = core.learn_blacklist(None, zapsat=False)
+    assert "Notion konektorem" in z["komentare"] and z["cerstve_vyrazene"] == []  # bez oprávnění běží dál
     assert any(p["vyraz"] == "asistent prodeje" for p in z["rozpor_s_oborem"])  # kat. 2: blacklist ho nesmí zabít
     assert any(p["vyraz"] == "přes agenturu" for p in z["pridat"])  # upřesnění, které obor neurčuje, se naučí
 
@@ -1353,3 +1364,42 @@ def test_newsletter_fills_company_and_place_from_offer_page(monkeypatch):
     assert [(j.company, j.place) for j in n.created] == [("Firma s.r.o.", "Hradec Králové")]
     assert res["excluded"] == {"lokalita": 2}  # Bohumín i neznámé místo
     assert len(fetched) == 3
+
+
+def test_misses_reports_and_resolves_feedback_rows(monkeypatch):
+    """Stav „Claude Code miss“ v Notionu = zpětná vazba z námatkové kontroly (jenprace 0d8c66 prošel s „aktivním řidičem“)."""
+    rows = [{"id": "p1", "url": "https://www.jenprace.cz/nabidka/a/", "key": ("koordinátor skladu", "firma", "hradec králové"),
+             "status": "Claude Code miss", "created": ""},
+            {"id": "p2", "url": "https://www.jenprace.cz/nabidka/b/", "key": ("specialista zákaznické péče", "firma", "pardubice"),
+             "status": "Claude Code miss", "created": ""},
+            {"id": "p3", "url": "https://www.jenprace.cz/nabidka/c/", "key": ("specialista zákaznické péče", "f", "pardubice"),
+             "status": "Nový", "created": ""}]
+    changed = []
+    class N:
+        def __init__(self, *a): pass
+        def load_rows(self): return rows
+        def set_status(self, pid, st): changed.append((pid, st))
+        def comments(self, pid): return {"p1": ["jezdí se služebním autem"]}.get(pid, [])
+        def close(self): pass
+    pages = {"https://www.jenprace.cz/nabidka/a/": "<ul><li>Znalost ukrajinštiny</li><li>Jste aktivním řidičem</li></ul>",
+             "https://www.jenprace.cz/nabidka/b/": "<p>Příchozí hovory</p>"}
+    monkeypatch.setattr(core, "Notion", N)
+    monkeypatch.setattr(core, "fetch_detail_html", lambda c, url, r: pages[url])
+    monkeypatch.setenv("NOTION_TOKEN", "t"); monkeypatch.setenv("NOTION_DATABASE_ID", "d")
+    monkeypatch.setattr(core, "load_dotenv", lambda: None)
+    monkeypatch.setattr(core, "load_profiles", lambda *a, **k: PROFILES)
+    out = core.misses(vyridit=False)
+    assert [(m["id"], m["zustava"], m["duvod"]) for m in out] == [("p1", False, "ridicak"), ("p2", True, "ok")]
+    assert changed == []  # bez --vyridit se nic nemění
+    assert out[0]["komentar"] == ["jezdí se služebním autem"]  # komentář uživatele jde k příčině
+    core.misses(vyridit=True)
+    assert changed == [("p1", "Vyřazeno")]  # jen vyřešený; p2 čeká na opravu pravidla, řádek „Nový“ se netkne
+
+
+def test_notion_comments_text_and_missing_permission(monkeypatch):
+    n = core.Notion.__new__(core.Notion)
+    resp = {"results": [{"rich_text": [{"plain_text": "agentura, "}, {"plain_text": "nechci"}]}, {"rich_text": []}]}
+    n.c = type("C", (), {"get": lambda self, url, params=None: httpx.Response(200, json=resp, request=httpx.Request("GET", "https://api.notion.com/v1/comments"))})()
+    assert n.comments("p") == ["agentura, nechci"]
+    n.c = type("C", (), {"get": lambda self, url, params=None: httpx.Response(403, request=httpx.Request("GET", "https://api.notion.com/v1/comments"))})()
+    assert n.comments("p") is None

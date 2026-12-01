@@ -88,7 +88,8 @@ JENPRACE_CZ = {
 # - Tvrdá pravidla (název i detail): jakákoli zmínka o řidičském oprávnění, VZV, noční směny, nepřetržitý a třísměnný provoz.
 #   Dvousměnný provoz je v pořádku.
 # VZV (vysokozdvižný vozík): jakákoli zmínka vyřadí, i "VZV výhodou" a "bez nutnosti VZV".
-VZV_RE = re.compile(r"\bVZV\b|vysokozdvižn", re.I)
+# retrak / čelní vozík = druh VZV (2026-12-01: „Skladník/retrakář“ prošel, komentář „řízení retraku podmínkou“)
+VZV_RE = re.compile(r"\bVZV\b|vysokozdvižn|\bretrak|čeln\w*\s+vozík|\bfrontáln\w*\s+vozík", re.I)
 # Noční směny: "nočn" jen na začátku slova, ať "vánoční" neprojde jako noční.
 NIGHT_RE = re.compile(r"\bnočn", re.I)
 # Zápor na STEJNÉM řádku ruší noční směnu / nepřetržitý / třísměnný provoz ("bez nočních", "není nepřetržitý provoz").
@@ -138,6 +139,7 @@ OFFER_PATH_RE = re.compile(r"^/(rpd/\d+|nabidka/[\w-]+)")  # jen detail inzerát
 
 # učení blacklistu (`--blacklist`): Notion stav "Vyřazeno" = nechci, ostatní stavy kromě "Nový" + reakce z Gmailu = chci
 STATUS_REJECTED = "Vyřazeno"
+STATUS_MISS = "Claude Code miss"  # uživatel: nabídka prošla filtrem, ale neměla (zpětná vazba z námatkové kontroly)
 BL_LEARNED_HEADER = "# --- naučeno z Notionu (stav Vyřazeno); spravuje core.learn_blacklist, ručně neupravovat ---"
 BL_MIN_PHRASE, BL_MIN_WORD = 5, 8  # kolik vyřazených nabídek (které filtr pustí) musí výraz mít; jedno slovo je riskantnější
 
@@ -499,14 +501,26 @@ def learn_blacklist(nove_path: str | None, zapsat: bool) -> dict:
     if not token or not db_id:
         raise SystemExit("Chybí NOTION_TOKEN nebo NOTION_DATABASE_ID")
     notion = Notion(token, db_id)
-    try:
-        rows = notion.load_rows()
-    finally:
-        notion.close()
     profiles, blacklist = load_profiles(), load_blacklist()
     learned = learned_blacklist()
     manual = [b for b in blacklist if b not in learned]
     passes = lambda t: decide(Job(t, "F", "", "", ""), lambda: None, profiles, manual).keep  # bez naučených: jinak by se nic nenašlo
+    try:
+        rows = notion.load_rows()
+        komentare, readable = [], True
+        for r in rows:  # komentář u „Vyřazeno“ říká proč; hodí se jen u nabídek, které filtr pustí (ostatní vyřadí sám)
+            if readable and r["status"] == STATUS_REJECTED and passes(r["key"][0]):
+                texts = notion.comments(r["id"])
+                if texts is None:
+                    readable = False
+                elif texts:
+                    komentare.append({"nazev": r["key"][0], "komentar": " / ".join(texts)})
+        # API komentáře připnuté k vlastnosti (Stav) nemusí vracet: čerstvě vyřazené si úloha přečte Notion konektorem
+        since = (date.today() - timedelta(days=2)).isoformat()
+        cerstve = [{"id": r["id"], "nazev": r["key"][0]} for r in rows
+                   if r["status"] == STATUS_REJECTED and r.get("edited", "") >= since and passes(r["key"][0])]
+    finally:
+        notion.close()
     neg = [norm_title(r["key"][0]) for r in rows if r["status"] == STATUS_REJECTED and passes(r["key"][0])]
     pos = [norm_title(r["key"][0]) for r in rows if r["status"] not in (STATUS_REJECTED, STATUS_NEW)]
     if nove_path:
@@ -516,8 +530,47 @@ def learn_blacklist(nove_path: str | None, zapsat: bool) -> dict:
     navrhy["rozpor_s_oborem"] = [p for p in navrhy["pridat"] if classify(p["vyraz"], None, profiles)]
     navrhy["pridat"] = [p for p in navrhy["pridat"] if p not in navrhy["rozpor_s_oborem"]]
     navrhy["vyrazenych_k_uceni"], navrhy["chtenych"] = len(neg), len(pos)
+    navrhy["komentare"] = komentare if readable else "nelze číst přes API: přečti je Notion konektorem (cerstve_vyrazene)"
+    navrhy["cerstve_vyrazene"] = cerstve
     navrhy["zapsano"] = zapsat and apply_blacklist(navrhy)
     return navrhy
+
+
+def misses(vyridit: bool) -> list[dict]:
+    """Řádky se stavem „Claude Code miss“ vyhodnocené dnešními pravidly (detail se stáhne znovu).
+
+    `zustava=True` = filtr by nabídku pořád pustil, tedy je potřeba najít příčinu, opravit pravidlo a přidat test.
+    `vyridit` = řádky, které už dnešní pravidla vyřadí, přepne na „Vyřazeno“ (nezpracují se znovu, učí blacklist)."""
+    load_dotenv()
+    token, db_id = os.getenv("NOTION_TOKEN"), os.getenv("NOTION_DATABASE_ID")
+    if not token or not db_id:
+        raise SystemExit("Chybí NOTION_TOKEN nebo NOTION_DATABASE_ID")
+    notion = Notion(token, db_id)
+    out = []
+    try:
+        rows = [r for r in notion.load_rows() if r["status"] == STATUS_MISS]
+        profiles, blacklist = load_profiles(), load_blacklist()
+        with httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=30, follow_redirects=True) as client:
+            cache: dict = {}
+            for r in rows:
+                title, company, place = r["key"]
+                html_ = fetch_detail_html(client, r["url"], cache) if r["url"] else None
+                if html_ is not None and not (company and place):
+                    c2, p2 = jsonld_job(html_)
+                    company, place = company or c2.lower(), place or p2.lower()
+                text = detail_text(html_) if html_ is not None else None
+                j = Job(title, company, place or UNKNOWN_PLACE, "", r["url"])
+                d = decide(j, lambda: text, profiles, blacklist)
+                item = {"id": r["id"], "url": r["url"], "nazev": title, "firma": company, "misto": place,
+                        "zustava": d.keep, "duvod": d.reason, "upresneni": d.note[:160], "detail": text is not None,
+                        "komentar": notion.comments(r["id"])}  # None = přes API nejdou číst -> úloha použije Notion konektor
+                if vyridit and not d.keep:
+                    notion.set_status(r["id"], STATUS_REJECTED)
+                    item["vyrizeno"] = True
+                out.append(item)
+    finally:
+        notion.close()
+    return out
 
 
 # ---------------------------------------------------------------- newslettery (vstup ze souboru)
@@ -920,13 +973,30 @@ class Notion:
                 key = _key(text(COL_TITLE), text(COL_COMPANY), text(COL_PLACE))
                 status = (props.get(COL_STATUS, {}).get("status") or {}).get("name", "")
                 rows.append({"id": p["id"], "url": props.get(COL_URL, {}).get("url") or "",
-                             "key": key, "created": p.get("created_time", ""), "status": status})
+                             "key": key, "created": p.get("created_time", ""), "status": status,
+                             "edited": p.get("last_edited_time", "")})
             if not data.get("has_more"):
                 return rows
             cursor = data["next_cursor"]
 
     def close(self):
         self.c.close()
+
+    def comments(self, page_id: str) -> list[str] | None:
+        """Texty komentářů u řádku (důvod „Vyřazeno“ / „Claude Code miss“). None = integrace nemá oprávnění
+        „Read comments“ (Notion: Integrations -> Capabilities)."""
+        r = self.c.get("/comments", params={"block_id": page_id, "page_size": 50})
+        if r.status_code == 403:
+            return None
+        r.raise_for_status()
+        texts = ("".join(t.get("plain_text", "") for t in c.get("rich_text", [])).strip() for c in r.json().get("results", []))
+        return [t for t in texts if t]
+
+    def set_status(self, page_id: str, status: str):
+        """Změní stav řádku (jen pro zpětnou vazbu „Claude Code miss“ -> „Vyřazeno“)."""
+        r = _send(self.c, "PATCH", f"https://api.notion.com/v1/pages/{page_id}",
+                  json={"properties": {COL_STATUS: {"status": {"name": status}}}})
+        r.raise_for_status()
 
     def archive(self, page_id: str):
         """Přesune řádek do koše Notionu (lze obnovit)."""
