@@ -14,12 +14,15 @@ FIX = ROOT / "tests" / "fixtures"
 read = lambda n: (FIX / n).read_text(encoding="utf-8")
 
 
+_load_shipped = core.load_profiles  # dodávaný profese.json (jen test platnosti souboru)
 _real_check_portal = core.check_portal
 
 
 @pytest.fixture(autouse=True)
 def _tmp_logs(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "LOG_DIR", tmp_path / "logs")  # logs/vyrazene*.csv nikdy do repa
+    # profese.json mění automatika (ladění oborů) -> chování se testuje na zmrazené kopii v tests/fixtures
+    monkeypatch.setattr(core, "load_profiles", lambda path=FIX / "profese.json", vypnute=False: _load_shipped(path, vypnute))
     monkeypatch.setattr(core, "check_portal", lambda c, n: ("ok", "test", ""))  # běhy v testech bez sítě
 
 
@@ -390,7 +393,7 @@ def test_load_rows_follows_pagination():
 
 def test_second_live_run_is_refused_while_lock_is_held(monkeypatch, tmp_path):
     monkeypatch.setattr(core, "LOCK_FILE", tmp_path / ".run.lock")
-    monkeypatch.setattr(core, "_run", lambda kws, dry: {"ok": True})
+    monkeypatch.setattr(core, "_run", lambda kws, dry, jobs=None: {"ok": True})
     with core._run_lock():
         with pytest.raises(SystemExit):
             core.run(["x"])
@@ -581,26 +584,33 @@ def test_hard_reason_shifts():
 
 
 # ---------------------------------------------------------------- profese.json, whitelist, detail
-PROFILES = core.load_profiles()
+# zmrazená kopie: profese.json mění automatika (ladění oborů), testy chování na ní nesmí záviset
+PROFILES_FIXTURE = FIX / "profese.json"
+PROFILES = _load_shipped(PROFILES_FIXTURE)
 
 
 def _profiles_with_detail_discovery(tmp_dir):
     """Profily se zapnutými signály (v profese.json jsou přejmenované na `signaly_vypnuto`)."""
-    data = json.loads(core.PROFILES_FILE.read_text(encoding="utf-8"))
+    data = json.loads(PROFILES_FIXTURE.read_text(encoding="utf-8"))
     for c in data["kategorie"]:
         if "signaly_vypnuto" in c:
             c["signaly"] = c.pop("signaly_vypnuto")
     path = tmp_dir / "profese_detail.json"
     path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    return core.load_profiles(path)
+    return _load_shipped(path)
 CAT = {c["nazev"].split()[0]: c["nazev"] for c in PROFILES}  # "1" -> "1 Zákaznická podpora"
 
 
 def test_profiles_and_blacklist_files_are_valid():
-    assert [c["nazev"][0] for c in PROFILES] == ["1", "2", "3", "4", "5", "6"]  # pořadí = priorita
-    assert all(c["search"] and c["title"] for c in PROFILES)
-    kws = core.search_keywords(PROFILES)
-    assert len(kws) == len(set(kws)) and "zákaznická podpora" in kws and "montáž" in kws
+    """Platnost DODÁVANÉHO profese.json (mění ho i automatika): čísla rostou = priorita, výrazy jdou zkompilovat."""
+    shipped = _load_shipped()
+    nums = [int(c["nazev"].split()[0]) for c in shipped]
+    assert shipped and nums == sorted(nums) and len(set(nums)) == len(nums)
+    every = _load_shipped(vypnute=True)
+    assert len({int(c["nazev"].split()[0]) for c in every}) == len(every)  # vypnuté nesdílí číslo s aktivními
+    assert all(c["search"] and c["title"] for c in every)
+    kws = core.search_keywords(shipped)
+    assert len(kws) == len(set(kws))
     bl = core.load_blacklist()
     for w in ("kuchař", "recepční", "řidič", "finanční poradc", "montér", "pokladní"):
         assert w in bl
@@ -827,7 +837,7 @@ def test_decide_hard_rejection_note_contains_matched_text():
 
 def test_noise_regressions_from_first_full_dry_run():
     """Nabídky, které první ostrý dry-run zbytečně uložil (Foxconn, revizní technik, generický prodavač)."""
-    profiles = core.load_profiles()
+    profiles = PROFILES
     d = lambda title, text: core.decide(core.Job(title, "F", "Pardubice", "jobs.cz", "https://x/9"), lambda: text, profiles, [])
     assert not d("Technik výroby (m/ž) - herních konzolí", "Elektronika, tarifní mzda, výroba elektroniky").keep
     assert not d("Revizní technik | Technická podpora projektů a realizace", "Revize elektro").keep
@@ -866,6 +876,129 @@ def test_home_office_passes_region_level_place():
     assert not r.keep and r.reason == "lokalita"
     r = d(ho, "Praha")  # konkrétní město mimo lokalitu home office nezachrání
     assert not r.keep and r.reason == "lokalita"
+
+
+# ---------------------------------------------------------------- newslettery a ladění oborů
+def test_hard_rules_guard():
+    """Strážce tvrdých pravidel z CLAUDE.md: automatický hot-fix je nesmí změnit."""
+    assert core.MAX_POSTED_DAYS == 14 and core.MAX_PAGES == 5 and core.REQUEST_PAUSE >= 2
+    assert core.ALLOWED_POST_HOSTS == {"api.notion.com", "api.telegram.org"}
+    assert set(core.INPUT_HOSTS) == {"www.jobs.cz", "www.jenprace.cz", "www.prace.cz"}
+    assert core.USER_AGENT.isascii() and "GET only" in core.USER_AGENT
+
+
+def test_load_input_jobs_validates_agent_data(tmp_path):
+    f = tmp_path / "vstup.json"
+    ok = {"title": "Koordinátor", "company": "MAKRO", "place": "Hradec Králové"}
+    f.write_text(json.dumps([
+        {**ok, "url": "https://www.jenprace.cz/newsletter/go?id=1&src=job"},
+        {**ok, "url": "https://www.jobs.cz/rpd/5/"},
+        {**ok, "url": "http://www.jobs.cz/rpd/6/"},           # http
+        {**ok, "url": "https://evil.example/rpd/7/"},          # cizí hostitel
+        {"title": "Bez URL", "company": "", "place": ""},      # chybí pole
+        "nesmysl",
+    ]), encoding="utf-8")
+    jobs, dropped = core.load_input_jobs(f)
+    assert [j.url for j in jobs] == ["https://www.jenprace.cz/newsletter/go?id=1&src=job", "https://www.jobs.cz/rpd/5/"]
+    assert jobs[1].portal == "jobs.cz" and len(dropped) == 4
+
+
+class _Resp:
+    def __init__(self, location):
+        self.headers = {"location": location}
+
+
+def test_resolve_offer_url_reads_only_location(monkeypatch):
+    calls = []
+
+    class C:
+        def get(self, url, follow_redirects=True):
+            calls.append((url, follow_redirects))
+            return _Resp({"go": "https://www.jenprace.cz/nabidka/praoad/koordinator?utm_jpid=x",
+                          "cl": "https://www.prace.cz/odhlaseni?authToken=x"}[url[-2:]])
+    allow = type("R", (), {"can_fetch": lambda self, ua, u: True})()
+    monkeypatch.setattr(core, "time", type("T", (), {"sleep": staticmethod(lambda s: None)}))
+    cache = {"www.jenprace.cz": allow, "r.emailing2.prace.cz": allow}
+    assert core.resolve_offer_url(C(), "https://www.jenprace.cz/newsletter/go?id=1&go", cache) == \
+        "https://www.jenprace.cz/nabidka/praoad/koordinator"  # bez osobních parametrů
+    assert core.resolve_offer_url(C(), "https://r.emailing2.prace.cz/tr/cl/abcl", cache) is None  # odhlášení != inzerát
+    assert all(not follow for _, follow in calls)  # přesměrování se nikdy nenásleduje
+    assert core.resolve_offer_url(C(), "https://www.jobs.cz/rpd/123?utm=x", cache) == "https://www.jobs.cz/rpd/123/"
+    assert len(calls) == 2  # přímý odkaz se nestahuje
+
+
+def test_newsletter_run_skips_portals_and_uses_whitelist(monkeypatch):
+    n = _FakeNotion()
+    monkeypatch.setenv("NOTION_TOKEN", "t")
+    monkeypatch.setenv("NOTION_DATABASE_ID", "d")
+    monkeypatch.setattr(core, "load_dotenv", lambda: None)
+    monkeypatch.setattr(core, "Notion", lambda *a: n)
+    monkeypatch.setattr(core, "search_portal", lambda *a: pytest.fail("portály se při newsletteru neprohledávají"))
+    monkeypatch.setattr(core, "resolve_offer_url", lambda c, url, r: url)
+    monkeypatch.setattr(core, "fetch_detail_text", lambda *a: "Příchozí hovory")
+    mk = lambda i, t: core.Job(t, "Firma", "Hradec Králové", "newsletter", f"https://www.jobs.cz/rpd/{i}/")
+    res = core.run([], jobs=[mk(1, "Specialista zákaznické péče"), mk(2, "Operátor výroby"), mk(3, "Řidič sk. C")])
+    assert [j.title for j in n.created] == ["Specialista zákaznické péče"]
+    assert res["excluded"] == {"bez_shody": 1, "blacklist": 1} and res["portals"] == {"newsletter": "ok (3)"}
+    assert n.created[0].portal == "jobs.cz"
+
+
+def test_classify_uses_title_then_detail_including_disabled_signals():
+    profiles = _load_shipped(FIX / "profese.json", vypnute=True)
+    assert core.classify("Specialista zákaznické péče", None, profiles) == CAT["1"]
+    text = "Čeká vás práce s příchozími hovory a řešení reklamací zákazníků."
+    assert core.classify("Referent obsluhy klientů", text, profiles) == CAT["1"]  # signály kat. 1 jsou vypnuté, přesto
+    assert core.classify("Referent obsluhy klientů", None, profiles) == ""
+
+
+def test_obory_zmeny_rules():
+    today = date(2026, 12, 1)
+    r = lambda d, kat="", navrh="": {"datum": d, "nazev": "X", "url": f"https://www.jobs.cz/rpd/{d}/",
+                                     "kategorie": kat, "navrh_oboru": navrh}
+    reakce = [r("2026-11-20", navrh="Pojišťovnictví"), r("2026-11-25", navrh="Pojišťovnictví"),
+              r("2026-11-26", navrh="HR"), r("2026-11-27", "9 Vypnutý")] + [r("2026-11-28", "1 A")] * 7 \
+        + [r("2026-08-01", "2 B")]  # starší než 90 dní: B se už nepočítá, historie ale stačí
+    z = core.obory_zmeny(reakce, ["1 A", "2 B", "3 C"], ["9 Vypnutý"], today)
+    assert [p["obor"] for p in z["pridat"]] == ["Pojišťovnictví"] and z["pridat"][0]["pocet"] == 2
+    assert z["zapnout"] == ["9 Vypnutý"]
+    assert z["vypnout"] == ["2 B", "3 C"]
+    assert core.obory_zmeny(reakce[:-1], ["1 A", "2 B"], [], today)["vypnout"] == []  # krátká historie: nic nevypínat
+    assert core.obory_zmeny(reakce[:3] + [r("2026-08-01", "1 A")], ["2 B"], [], today)["vypnout"] == []  # málo reakcí
+
+
+def test_apply_obory_moves_categories_and_keeps_priority(tmp_path):
+    f = tmp_path / "profese.json"
+    cat = lambda n: {"nazev": n, "search": ["x"], "title": ["x"]}
+    f.write_text(json.dumps({"kategorie": [cat("1 A"), cat("2 B"), cat("3 C")]}), encoding="utf-8")
+    assert core.apply_obory({"vypnout": ["2 B"]}, f)
+    data = json.loads(f.read_text(encoding="utf-8"))
+    assert [c["nazev"] for c in data["kategorie"]] == ["1 A", "3 C"] and data["kategorie_vypnuto"][0]["nazev"] == "2 B"
+    assert [c["nazev"] for c in _load_shipped(f)] == ["1 A", "3 C"]  # vypnutá se nehledá
+    assert core.apply_obory({"zapnout": ["2 B"]}, f)
+    assert [c["nazev"] for c in json.loads(f.read_text(encoding="utf-8"))["kategorie"]] == ["1 A", "2 B", "3 C"]
+    assert not core.apply_obory({"vypnout": [], "zapnout": []}, f)
+
+
+def test_learn_stores_only_anonymous_numbers(monkeypatch, tmp_path):
+    """Repo je veřejné: do reakce.json nesmí jít firma, pozice, URL ani Gmail ID."""
+    monkeypatch.setattr(core, "REACTIONS_FILE", tmp_path / "reakce.json")
+    monkeypatch.setattr(core, "fetch_detail_text", lambda *a: "Příchozí hovory")
+    nove = tmp_path / "nove.json"
+    nove.write_text(json.dumps([
+        {"datum": "2026-11-30", "typ": "pohovor", "nazev": "Specialista zákaznické péče", "firma": "Tajná s.r.o.",
+         "url": "https://www.jobs.cz/rpd/1/", "gmail_id": "abc"},
+        {"datum": "2026-11-29", "typ": "odeslano", "nazev": "Referent logistiky", "firma": "X", "url": ""},
+    ]), encoding="utf-8")
+    z = core.learn(str(nove), zapsat=False)
+    assert not core.REACTIONS_FILE.exists() and z["bez_navrhu"] == ["Referent logistiky"]
+    rows = json.loads(nove.read_text(encoding="utf-8"))
+    assert rows[0]["kategorie"] == CAT["1"] and rows[0]["zdroj"] == "detail"
+    rows[1]["navrh_oboru"] = "Logistika"
+    nove.write_text(json.dumps(rows), encoding="utf-8")
+    core.learn(str(nove), zapsat=True)
+    stored = core.REACTIONS_FILE.read_text(encoding="utf-8")
+    assert "Tajná" not in stored and "jobs.cz" not in stored and "abc" not in stored and "Referent" not in stored
+    assert [set(r) for r in json.loads(stored)] == [set(core.REACTION_KEYS)] * 2
 
 
 # ---------------------------------------------------------------- kontrola portálů (check_portal)

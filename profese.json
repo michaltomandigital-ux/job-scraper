@@ -169,6 +169,30 @@
         "\\bai\\b|uměl\\w* inteligenc"
       ],
       "signaly": []
+    },
+    {
+      "nazev": "7 Marketing a e-commerce",
+      "search": [
+        "marketing",
+        "e-commerce",
+        "e-shop"
+      ],
+      "title": [
+        "^(?!.*(developer|vývojář|programátor)).*(marketing|e\\s*[-–]?\\s*commerce|e-?shop)"
+      ]
+    },
+    {
+      "nazev": "8 Logistika a spedice",
+      "search": [
+        "logistika",
+        "spedice",
+        "referent logistiky"
+      ],
+      "title": [
+        "logisti",
+        "spedic|speditér",
+        "expedic"
+      ]
     }
   ]
 }

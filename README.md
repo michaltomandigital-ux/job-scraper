@@ -38,6 +38,7 @@ Další způsoby spuštění:
 - **Kontrola portálů** (`healthcheck.py`, `.github/workflows/healthcheck.yml`) – denně jeden dotaz z každého oboru ve všech městech (jako ostrý běh, jen 1. stránka, bez Notionu). Problém serveru = varování do Telegramu; změna webu = varování a Claude Code navrhne opravu parseru jako pull request ke schválení. Po merge se spustí ostrý scraping.
 - **Telegram bot** (`telegram_bot.py`) – příkaz `/hledej <slova>`.
 - **MCP server** (`mcp_server.py`) – nástroj `run_scrape` pro AI asistenty (např. Claude).
+- **Plánovaná úloha v claude.ai** (`ULOHA.md`) – každou hodinu 7–21 h čte z Gmailu nové newslettery (nabídky proženou stejným filtrem a zapíšou do Notionu) a reakce na inzeráty; podle četnosti reakcí sama přidává a vypíná obory v `profese.json` (commit po testech a dry-runu, jedna zpráva do Telegramu). Historie reakcí je v `reakce.json` jen jako čísla (datum, typ, obor).
 
 ## Struktura
 
@@ -47,4 +48,6 @@ Další způsoby spuštění:
 | `profese.json` | obory: dotazy, shoda v názvu, pravidla podle detailu |
 | `blacklist.txt` | výrazy v názvu pozice, které se vždy vyřadí |
 | `scrape.py` | příkazová řádka |
+| `ULOHA.md` | prompt plánované úlohy (newslettery, ladění oborů) |
+| `reakce.json` | anonymní historie reakcí pro ladění oborů |
 | `test_core.py` | offline testy (`pytest`) nad uloženými stránkami portálů |
