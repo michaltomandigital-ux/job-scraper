@@ -653,11 +653,29 @@ def test_whitelist_title_match_gives_category_and_priority():
         "Prodejce mobilních telefonů junior": "4", "Prodejce / prodejkyně ICT": "4",
         "Asistent nákupčího": "2", "Project Administrator": "2", "Projektový administrátor": "2",
         "Koordinátor/ka marketingu a nákupu (práce s AI)": "6", "Specialista pro umělou inteligenci": "6",
+        # 2026-12-01: přechýlení přes lomítko a obchodní pozice (obecné názvy, ne skutečné reakce: repo je veřejné)
+        "Asistent/ka prodeje": "2", "Referent/ka obchodní administrativy": "2",
+        "Specialista/ka podpory obchodu": "2", "Telefonista/ka klientské péče": "1",
+        "Zástupce / zástupkyně vedoucí/ho prodejny": "3", "Zástupce / Vedoucího prodejny": "3",
+        "Vedoucí oddělení drogerie": "3", "Pracovník/ce ve skladu": "5",
+        "Specialista/ka prodeje": "4", "Sales manager": "4", "Obchodník/obchodnice": "4",
+        "Obchodní konzultant/ka": "4", "Konzultant/ka prodeje": "4", "Klientský poradce / poradkyně": "4",
     }
     for title, num in cases.items():
         r = d(title)
         assert r.keep and r.category == CAT[num] and r.source == "název", (title, r)
     assert d("Zákaznická podpora - montáž").category == CAT["1"]  # vyšší priorita vyhrává
+
+
+def test_title_normalization_and_sales_exclusions():
+    assert core.norm_title("Zástupce / zástupkyně vedoucí/ho prodejny") == "zástupce vedoucí prodejny"
+    assert core.norm_title("Referent(ka) logistiky") == "referent logistiky"
+    assert core.norm_title("Prodej/servis kol") == "prodej/servis kol"  # jen ženské tvary, ne jiná slova
+    d = lambda t, text="": _decide(t, text, profiles=PROFILES)
+    for t in ("Investiční obchodník", "Finanční poradce", "Obchodník s realitami", "Vedoucí oddělení výroby"):
+        assert not d(t).keep, t
+    assert d("Obchodník na pobočce", "Spolupráce na IČO").reason == "pravidlo"
+    assert d("Řidič/ka sk. C").reason == "blacklist"  # normalizace blacklist neobchází
 
 
 def test_no_title_match_and_no_signals_is_rejected():
@@ -1008,17 +1026,17 @@ def test_learn_stores_only_anonymous_numbers(monkeypatch, tmp_path):
     nove.write_text(json.dumps([
         {"datum": "2026-11-30", "typ": "pohovor", "nazev": "Specialista zákaznické péče", "firma": "Tajná s.r.o.",
          "url": "https://www.jobs.cz/rpd/1/", "gmail_id": "abc"},
-        {"datum": "2026-11-29", "typ": "odeslano", "nazev": "Referent logistiky", "firma": "X", "url": ""},
+        {"datum": "2026-11-29", "typ": "odeslano", "nazev": "Interní školitel", "firma": "X", "url": ""},
     ]), encoding="utf-8")
     z = core.learn(str(nove), zapsat=False)
-    assert not core.REACTIONS_FILE.exists() and z["bez_navrhu"] == ["Referent logistiky"]
+    assert not core.REACTIONS_FILE.exists() and z["bez_navrhu"] == ["Interní školitel"]
     rows = json.loads(nove.read_text(encoding="utf-8"))
     assert rows[0]["kategorie"] == CAT["1"] and rows[0]["zdroj"] == "detail"
-    rows[1]["navrh_oboru"] = "Logistika"
+    rows[1]["navrh_oboru"] = "Školení"
     nove.write_text(json.dumps(rows), encoding="utf-8")
     core.learn(str(nove), zapsat=True)
     stored = core.REACTIONS_FILE.read_text(encoding="utf-8")
-    assert "Tajná" not in stored and "jobs.cz" not in stored and "abc" not in stored and "Referent" not in stored
+    assert "Tajná" not in stored and "jobs.cz" not in stored and "abc" not in stored and "školitel" not in stored
     assert [set(r) for r in json.loads(stored)] == [set(core.REACTION_KEYS)] * 2
 
 
@@ -1142,9 +1160,10 @@ def test_check_portal_jenprace_uses_city_filter(monkeypatch):
 def test_canary_rotates_through_all_categories():
     from datetime import timedelta
     start = date(2026, 12, 1)
-    week = [core.canary_keywords(start + timedelta(days=i)) for i in range(6)]
+    n = len(core.load_profiles())
+    week = [core.canary_keywords(start + timedelta(days=i)) for i in range(n)]
     cats = [next(i for i, c in enumerate(core.load_profiles()) if kws[0] in c["search"]) for kws in week]
-    assert sorted(cats) == list(range(6))  # za 6 dní každý obor jednou
+    assert sorted(cats) == list(range(n))  # za n dní každý obor jednou
     assert all(kws[1] == core.CANARY_FALLBACK for kws in week)
     assert core.canary_keywords(start)[0] != core.canary_keywords(start + timedelta(days=6))[0]  # další kolo, jiný dotaz
 
