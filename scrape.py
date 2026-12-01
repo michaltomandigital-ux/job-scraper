@@ -33,6 +33,7 @@ def main():
     if args.zprava:
         core.load_dotenv()
         core.telegram_send(html.escape(args.zprava, quote=False))
+        print("Telegram: odesláno")
         return
 
     jobs = None
