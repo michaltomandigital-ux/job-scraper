@@ -38,7 +38,7 @@
  {
   "datum": "2026-08-31",
   "typ": "pohovor",
-  "kategorie": "",
+  "kategorie": "9 Bankovnictví",
   "navrh_oboru": "Bankovnictví"
  },
  {
@@ -288,6 +288,12 @@
   "navrh_oboru": ""
  },
  {
+  "datum": "2026-11-26",
+  "typ": "odeslano",
+  "kategorie": "4 Prodej",
+  "navrh_oboru": ""
+ },
+ {
   "datum": "2026-11-27",
   "typ": "odeslano",
   "kategorie": "2 Back office a administrativa",
@@ -310,6 +316,36 @@
   "typ": "odeslano",
   "kategorie": "1 Zákaznická podpora",
   "navrh_oboru": ""
+ },
+ {
+  "datum": "2026-11-27",
+  "typ": "odeslano",
+  "kategorie": "9 Bankovnictví",
+  "navrh_oboru": "Bankovnictví"
+ },
+ {
+  "datum": "2026-11-27",
+  "typ": "odeslano",
+  "kategorie": "9 Bankovnictví",
+  "navrh_oboru": "Bankovnictví"
+ },
+ {
+  "datum": "2026-11-27",
+  "typ": "odeslano",
+  "kategorie": "9 Bankovnictví",
+  "navrh_oboru": "Bankovnictví"
+ },
+ {
+  "datum": "2026-11-27",
+  "typ": "odeslano",
+  "kategorie": "9 Bankovnictví",
+  "navrh_oboru": "Bankovnictví"
+ },
+ {
+  "datum": "2026-11-27",
+  "typ": "odeslano",
+  "kategorie": "",
+  "navrh_oboru": "Bankovnictví"
  },
  {
   "datum": "2026-11-30",

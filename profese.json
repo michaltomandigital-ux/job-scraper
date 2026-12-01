@@ -193,6 +193,25 @@
         "spedic|speditér",
         "expedic"
       ]
+    },
+    {
+      "nazev": "9 Bankovnictví",
+      "search": [
+        "osobní bankéř",
+        "bankéř"
+      ],
+      "title": [
+        "^(?!.*(investiční|developer|vývojář|programátor)).*(bankéř|bankovní (poradc|specialist|úředn))"
+      ],
+      "pravidla": [
+        {
+          "title": "bankéř|bankovní",
+          "vyradit_pokud_detail": [
+            "\\bIČO\\b",
+            "živnostensk"
+          ]
+        }
+      ]
     }
   ]
 }
