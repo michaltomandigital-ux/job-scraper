@@ -1,7 +1,7 @@
 Pracovní portál změnil HTML a parser v `core.py` mu přestal rozumět. Navrhni opravu.
 
-Portál: viz konec zadání (proměnná PORTAL). Aktuální stránka výpisu z kontrolního dotazu
-(`core.canary_keywords()`, `core.CANARY_CITY`) je v `logs/health/<portál>.html`. Stará stránka, které parser
+Portál: viz konec zadání (proměnná PORTAL). Aktuální stránka výpisu z denní kontroly
+(`core.daily_keywords()` × `core.CITIES`) je v `logs/health/<portál>.html`. Stará stránka, které parser
 rozuměl, je ve `tests/fixtures/` (`jobs_cz_list.html` pro jobs.cz, `jenprace_list.html` pro jenprace.cz).
 
 Postup:
