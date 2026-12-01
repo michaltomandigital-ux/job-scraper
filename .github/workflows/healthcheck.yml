@@ -110,6 +110,14 @@ jobs:
           name: health
           path: logs/health/
 
+      - name: Nová stránka do fixture
+        run: |
+          # kopíruje workflow, ne Claude (v headless režimu nemá povolené cp)
+          case "$PORTAL" in
+            jobs.cz) cp logs/health/jobs.cz.html tests/fixtures/jobs_cz_list.html ;;
+            jenprace.cz) cp logs/health/jenprace.cz.html tests/fixtures/jenprace_list.html ;;
+          esac
+
       - name: Návrh opravy (Claude Code)
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}  # jediné tajemství v tomto kroku
@@ -118,7 +126,7 @@ jobs:
           claude -p "$(cat .github/oprava-portalu.md)
 
           PORTAL: $PORTAL" \
-            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(python -m pytest:*)" \
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(python -m pytest:*),Bash(python3 -m pytest:*)" \
             --max-turns 40 > claude_summary.txt || echo "Claude Code skončil chybou." >> claude_summary.txt
           cat claude_summary.txt
 

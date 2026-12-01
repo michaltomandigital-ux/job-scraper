@@ -537,7 +537,8 @@ def check_portal_full(client: httpx.Client, name: str, keywords: list[str]) -> t
             jobs = parser(r.text)
             if not jobs:
                 empty_combos.append(f"{kw} / {city}")
-                empty_page = empty_page or r.text
+                if len(r.text) > len(empty_page):  # nejdelší stránka = nejvíc nabídek jako podklad pro opravu
+                    empty_page = r.text
             elif not card_page:
                 card_page = r.text
             for j in jobs:
