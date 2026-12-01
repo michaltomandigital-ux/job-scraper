@@ -1329,3 +1329,24 @@ def test_duplicate_key_uses_only_the_town():
 def test_newsletter_problem_text_is_not_misleading():
     t = core.problems_text({"newsletter": "error (žádný z 3 odkazů nešel převést na inzerát)"})
     assert "sledovacích odkazů" in t and "V kódu není co opravovat" not in t
+
+
+def test_newsletter_fills_company_and_place_from_offer_page(monkeypatch):
+    """Úloha 2026-12-01 zapsala z newsletteru nabídky bez firmy a místa; prázdné místo prošlo lokalitou (Bohumín, Praha…)."""
+    ld = lambda town: ('<script type="application/ld+json">{"@type": "JobPosting", "hiringOrganization": {"name": "Firma s.r.o."},'
+                       f' "jobLocation": {{"@type": "Place", "address": {{"addressLocality": "{town}"}}}}}}</script><p>Příchozí hovory</p>')
+    pages = {"https://www.jenprace.cz/nabidka/a/": ld("Bohumín"), "https://www.jenprace.cz/nabidka/b/": ld("Hradec Králové"),
+             "https://www.jenprace.cz/nabidka/c/": "<p>bez dat</p>"}
+    fetched = []
+    monkeypatch.setattr(core, "fetch_detail_html", lambda c, url, r: fetched.append(url) or pages[url])
+    monkeypatch.setattr(core, "fetch_detail_text", lambda *a: pytest.fail("detail se nestahuje podruhé"))
+    monkeypatch.setattr(core, "resolve_offer_url", lambda c, url, r: url)
+    n = _FakeNotion()
+    monkeypatch.setenv("NOTION_TOKEN", "t"); monkeypatch.setenv("NOTION_DATABASE_ID", "d")
+    monkeypatch.setattr(core, "load_dotenv", lambda: None)
+    monkeypatch.setattr(core, "Notion", lambda *a: n)
+    mk = lambda c: core.Job("Specialista zákaznické péče " + c, "", "", "newsletter", f"https://www.jenprace.cz/nabidka/{c}/")
+    res = core.run([], jobs=[mk("a"), mk("b"), mk("c")])
+    assert [(j.company, j.place) for j in n.created] == [("Firma s.r.o.", "Hradec Králové")]
+    assert res["excluded"] == {"lokalita": 2}  # Bohumín i neznámé místo
+    assert len(fetched) == 3

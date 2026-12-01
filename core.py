@@ -140,6 +140,8 @@ STATUS_REJECTED = "Vyřazeno"
 BL_LEARNED_HEADER = "# --- naučeno z Notionu (stav Vyřazeno); spravuje core.learn_blacklist, ručně neupravovat ---"
 BL_MIN_PHRASE, BL_MIN_WORD = 5, 8  # kolik vyřazených nabídek (které filtr pustí) musí výraz mít; jedno slovo je riskantnější
 
+UNKNOWN_PLACE = "neznámé místo"  # nabídka z newsletteru bez místa: neprojde lokalitou (u portálů filtruje město už hledání)
+
 # ladění oborů podle reakcí (reakce.json, `--obory`)
 REACTIONS_FILE = ROOT / "reakce.json"
 LEARN_ADD_DAYS, LEARN_ADD_MIN = 60, 2  # nový obor: aspoň 2 reakce za 60 dní
@@ -578,24 +580,48 @@ def write_reject_log(rows: list[list[str]], dry_run: bool) -> None:
         w.writerows(rows)
 
 
-def fetch_detail_text(client: httpx.Client, job: "Job", robots_cache: dict) -> str | None:
-    """Stáhne detail nabídky (GET, s pauzou, po kontrole robots.txt) jako text. None = nelze ověřit."""
-    u = urlparse(job.url)
+def fetch_detail_html(client: httpx.Client, url: str, robots_cache: dict) -> str | None:
+    """Stáhne HTML detailu nabídky (GET, s pauzou, po kontrole robots.txt). None = nelze."""
+    u = urlparse(url)
     try:
         if u.netloc not in robots_cache:  # detail může být na jiném hostiteli než výpis
             robots_cache[u.netloc] = robots_parser(client, f"{u.scheme}://{u.netloc}")
-        if not robots_cache[u.netloc].can_fetch(USER_AGENT, job.url):
+        if not robots_cache[u.netloc].can_fetch(USER_AGENT, url):
             return None
         time.sleep(REQUEST_PAUSE)
-        r = client.get(job.url)
-        if r.status_code != 200:
-            return None
-        soup = BeautifulSoup(r.text, "html.parser")
-        for el in soup.select("header, nav, footer"):  # menu/patička portálu (jenprace.cz: "Top profese" s VZV, řidičem)
-            el.decompose()
-        return soup.get_text("\n", strip=True)
+        r = client.get(url)
+        return r.text if r.status_code == 200 else None
     except httpx.HTTPError:
         return None
+
+
+def detail_text(html: str) -> str:
+    soup = BeautifulSoup(html, "html.parser")
+    for el in soup.select("header, nav, footer"):  # menu/patička portálu (jenprace.cz: "Top profese" s VZV, řidičem)
+        el.decompose()
+    return soup.get_text("\n", strip=True)
+
+
+def fetch_detail_text(client: httpx.Client, job: "Job", robots_cache: dict) -> str | None:
+    """Detail nabídky jako text. None = nelze ověřit."""
+    html_ = fetch_detail_html(client, job.url, robots_cache)
+    return detail_text(html_) if html_ is not None else None
+
+
+def jsonld_job(html_: str) -> tuple[str, str]:
+    """(firma, obec) ze strukturovaných dat JobPosting na stránce inzerátu (jenprace.cz je má), jinak ("", "")."""
+    for tag in BeautifulSoup(html_, "html.parser").select('script[type="application/ld+json"]'):
+        try:
+            data = json.loads(tag.string or "")
+        except ValueError:
+            continue
+        for x in data if isinstance(data, list) else [data]:
+            if isinstance(x, dict) and x.get("@type") == "JobPosting":
+                loc = x.get("jobLocation") or {}
+                loc = (loc[0] if loc else {}) if isinstance(loc, list) else loc
+                return ((x.get("hiringOrganization") or {}).get("name", "").strip(),
+                        ((loc.get("address") or {}).get("addressLocality") or "").strip())
+    return "", ""
 
 
 # ---------------------------------------------------------------- portály
@@ -1074,6 +1100,7 @@ def _process(notion: Notion, keywords: list[str] | None, dry_run: bool, jobs: li
               "portals": {}}
     candidates: dict[str, Job] = {}
     robots_cache: dict = {}
+    prefetched: dict[str, str] = {}  # URL -> text detailu, který se už stáhl (newsletter): podruhé se nestahuje
     with httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=30, follow_redirects=True) as client:
         if jobs is not None:  # newsletter: sledovací odkazy -> čisté URL detailu, portály se neprohledávají
             bad = 0
@@ -1081,6 +1108,13 @@ def _process(notion: Notion, keywords: list[str] | None, dry_run: bool, jobs: li
                 url = resolve_offer_url(client, j.url, robots_cache)
                 if url:
                     j.url, j.portal = url, INPUT_HOSTS[urlparse(url).hostname]
+                    if not (j.company and j.place):  # z newsletteru se nemusí přečíst: doplní je stránka inzerátu
+                        html_ = fetch_detail_html(client, url, robots_cache)
+                        if html_ is not None:
+                            company, place = jsonld_job(html_)
+                            j.company, j.place = j.company or company, j.place or place
+                            prefetched[url] = detail_text(html_)
+                    j.place = j.place or UNKNOWN_PLACE
                     candidates[url] = j
                 else:
                     bad += 1
@@ -1136,7 +1170,7 @@ def _process(notion: Notion, keywords: list[str] | None, dry_run: bool, jobs: li
             if j.url in recent_rejects:
                 result["skipped_rejected"] += 1
                 continue
-            d = decide(j, lambda: fetch_detail_text(client, j, robots_cache), profiles, blacklist)
+            d = decide(j, lambda: prefetched.get(j.url) or fetch_detail_text(client, j, robots_cache), profiles, blacklist)
             if not d.keep:
                 result["excluded"][d.reason] = result["excluded"].get(d.reason, 0) + 1
                 if d.reason not in TRANSIENT_REASONS:
