@@ -1,6 +1,6 @@
 # Plánovaná úloha v claude.ai: newslettery + ladění oborů
 
-Prompt pro plánovanou úlohu (`/schedule`, každou hodinu 7–21 h, `0 7-21 * * *` Europe/Prague). Klasický scraping portálů dál běží v GitHub Actions (`.github/workflows/scrape.yml`) a tato úloha ho NEMĚNÍ.
+Prompt pro plánovanou úlohu (`/schedule`, 2× denně ve 12 a 21 h, `0 11,20 * * *` UTC = zimní čas Europe/Prague). Klasický scraping portálů dál běží v GitHub Actions (`.github/workflows/scrape.yml`) a tato úloha ho NEMĚNÍ.
 
 Prostředí: repo `job-scraper` (větev `main`, push povolen), konektor Gmail, env `NOTION_TOKEN`, `NOTION_DATABASE_ID`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, síť: `www.jobs.cz`, `www.jenprace.cz`, `www.prace.cz`, `r.emailing2.prace.cz`, `api.notion.com`, `api.telegram.org`, PyPI.
 
