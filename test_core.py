@@ -1231,3 +1231,15 @@ def test_live_run_reports_degraded_from_all_queries(monkeypatch):
     monkeypatch.setattr(core, "search_portal", lambda c, n, k: (bad if n == "jobs.cz" else [], 0))
     res = core.run(["x"], dry_run=True)
     assert res["portals"]["jobs.cz"].startswith("degraded")  # kontrola prošla, ale ostrý běh rozbitá pole najde
+
+
+def test_newsletter_with_no_usable_link_is_reported(monkeypatch):
+    """Když portál změní sledovací odkazy, nesmí to vypadat jako „ok“ (portal_problems -> varování)."""
+    monkeypatch.setenv("NOTION_TOKEN", "t")
+    monkeypatch.setenv("NOTION_DATABASE_ID", "d")
+    monkeypatch.setattr(core, "load_dotenv", lambda: None)
+    monkeypatch.setattr(core, "Notion", lambda *a: _FakeNotion())
+    monkeypatch.setattr(core, "resolve_offer_url", lambda *a: None)
+    jobs = [core.Job("X", "F", "Hradec Králové", "newsletter", "https://www.jenprace.cz/newsletter/go?id=1")]
+    res = core.run([], dry_run=True, jobs=jobs)
+    assert core.portal_problems(res) == {"newsletter": "error (žádný z 1 odkazů nešel převést na inzerát)"}
