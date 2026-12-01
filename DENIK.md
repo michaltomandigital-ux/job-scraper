@@ -34,6 +34,7 @@ Zadání a pravidla jsou v `CLAUDE.md`. Tady je historie a to, co se ověřilo n
 - Zámek `.run.lock` starší než hodina se ignoruje (po spadlém běhu).
 
 ## Evidence změn slovníku (nejnovější nahoře)
+- 2026-12-01 (na zadání): zpětná vazba z námatkové kontroly přes stav „Claude Code miss“ v Notionu: úloha najde příčinu, opraví pravidlo, přidá regresní test a řádek přepne na „Vyřazeno“ (`--misses`).
 - 2026-12-01 (na podnět uživatele): řidičák jako požadavek nově i „aktivní řidič/em“ (`LICENCE_RE`). Důvod: jenprace 0d8c66 „Jste aktivním řidičem“ v požadavcích prošlo; „aktivní řidič výhodou“ dál projde.
 - 2026-12-01 (oprava po plném dry-runu: 8 nových místo 1): pravidlo `\bIČO\b` vyřazovalo každý detail jobs.cz (patička „provozuje Alma Career …, IČO …“) i IČO zaměstnavatele (12 ze 13 vyřazení „pravidlem“ falešných: osobní bankéři, call centrum, B2B obchodník) → jen práce NA IČO / přes živnost / OSVČ / živnostenský list. Kat. 3 `vedoucí oddělení` bez konstrukce/techniky/kvality/nákupu (falešný zásah průmyslu), +`manažer prodejny`, `store manager`; kat. 4 +`prodejní specialista`.
 - 2026-12-01 (na zadání): učení blacklistu z Notionu (`--blacklist`). Rozbor: 552 „Vyřazeno“, z toho 156 by filtr pustil; jednotlivá slova se s chtěnými (46 + reakce) překrývají, signál nesou jen fráze. Kat. 4 −`obchodní zástupc` (přidán v #16, ale 18× vyřazen, 0× chtěný); učení ho přidá do naučené sekce blacklistu.

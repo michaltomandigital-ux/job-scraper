@@ -1,6 +1,6 @@
 """CLI: py scrape.py [--dry-run] [--notify]  (podle profese.json)  nebo  py scrape.py "python" "analytik" [--dry-run] [--notify]
 
-Plánovaná úloha (ULOHA.md): --vstup vstup.json (nabídky z newsletteru), --detail URL, --obory [NOVE] [--zapsat], --blacklist [NOVE] [--zapsat], --zprava TEXT."""
+Plánovaná úloha (ULOHA.md): --vstup vstup.json (nabídky z newsletteru), --detail URL, --obory [NOVE] [--zapsat], --blacklist [NOVE] [--zapsat], --misses [--vyridit], --zprava TEXT."""
 import argparse
 import html
 import json
@@ -22,12 +22,17 @@ def main():
     ap.add_argument("--zapsat", action="store_true", help="s --obory: zapsat reakce a vypnout/zapnout obory v profese.json")
     ap.add_argument("--blacklist", nargs="?", const="", metavar="NOVE", help="učení blacklistu z Notionu (stav Vyřazeno); "
                     "NOVE = reakce z Gmailu (pojistka); s --zapsat upraví naučenou sekci blacklist.txt")
+    ap.add_argument("--misses", action="store_true", help="řádky Notionu se stavem „Claude Code miss“ vyhodnotit dnešními pravidly")
+    ap.add_argument("--vyridit", action="store_true", help="s --misses: řádky, které už pravidla vyřadí, přepnout na „Vyřazeno“")
     ap.add_argument("--zprava", metavar="TEXT", help="jen poslat zprávu do Telegramu")
     args = ap.parse_args()
 
     if args.detail:
         with httpx.Client(headers={"User-Agent": core.USER_AGENT}, timeout=30, follow_redirects=True) as c:
             print(core.fetch_detail_text(c, core.Job("", "", "", "", args.detail), {}) or "(detail nedostupný)")
+        return
+    if args.misses:
+        print(json.dumps(core.misses(args.vyridit), ensure_ascii=False, indent=1))
         return
     if args.blacklist is not None:
         print(json.dumps(core.learn_blacklist(args.blacklist or None, args.zapsat), ensure_ascii=False, indent=1))
