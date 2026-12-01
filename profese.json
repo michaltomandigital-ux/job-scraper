@@ -134,7 +134,7 @@
         "inside ?sales",
         "telefonick\\w+ prodej|telefonní prodej",
         "prodejc\\w*[^|]{0,25}(mobiln|\\bict\\b)",
-        "^(?!.*(investiční|finanční|pojišťovací|realit))(?=.*(obchodník|obchodnice|obchodní (konzultant|zástupc|specialist|poradc)|specialist\\w* (prodeje|obchodu)|konzultant\\w* prodeje|sales manager|klientsk\\w+ poradc))"
+        "^(?!.*(investiční|finanční|pojišťovací|realit))(?=.*(obchodník|obchodnice|obchodní (konzultant|specialist|poradc)|specialist\\w* (prodeje|obchodu)|konzultant\\w* prodeje|sales manager|klientsk\\w+ poradc))"
       ],
       "pravidla": [
         {

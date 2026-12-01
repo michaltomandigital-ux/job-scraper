@@ -1278,3 +1278,60 @@ def test_cli_crash_is_reported_to_telegram(monkeypatch):
     with pytest.raises(httpx.ConnectError):
         scrape.main()
     assert len(sent) == 1  # dry-run nic neposílá
+
+
+# ---------------------------------------------------------------- učení blacklistu
+def test_blacklist_navrhy_phrases_guarded_by_wanted_titles():
+    neg = [f"obchodní zástupce {m}" for m in ("pro výrobu", "pro stavebniny", "v logistice", "sw řešení", "pro rádia")] \
+        + ["obchodní zástupkyně pro firmy"] + ["osobní bankéř senior"] * 6
+    pos = ["osobní bankéř - pardubice", "obchodní konzultant"]
+    z = core.blacklist_navrhy(neg, pos, ["řidič"], [])
+    assert {"vyraz": "obchodní zástup", "pocet": 6} in z["pridat"]  # zástupce i zástupkyně
+    assert not any(p["vyraz"] in t for p in z["pridat"] for t in pos)  # chtěná nabídka se nikdy nezablokuje
+    assert {"vyraz": "bankéř senior", "pocet": 6} in z["pridat"]  # užší fráze ano, „osobní bankéř“ ne
+    assert not any(p["vyraz"] == "obchodní" for p in z["pridat"])  # slovo ve chtěném názvu
+    few = core.blacklist_navrhy(neg[:4], [], [], [])
+    assert not any("zástup" in p["vyraz"] for p in few["pridat"])  # pod prahem
+    assert core.blacklist_navrhy([], ["obchodní zástupce pro nás"], [], ["obchodní zástup", "recepč"])["odebrat"] == ["obchodní zástup"]
+
+
+def test_apply_blacklist_touches_only_learned_section(tmp_path):
+    f = tmp_path / "blacklist.txt"
+    f.write_text("# ruční\nřidič\nkuchař\n", encoding="utf-8")
+    assert core.apply_blacklist({"pridat": [{"vyraz": "obchodní zástup", "pocet": 6}]}, f)
+    assert core.load_blacklist(f) == ["řidič", "kuchař", "obchodní zástup"] and core.learned_blacklist(f) == ["obchodní zástup"]
+    assert not core.apply_blacklist({"pridat": [{"vyraz": "obchodní zástup", "pocet": 6}]}, f)  # beze změny
+    assert core.apply_blacklist({"odebrat": ["obchodní zástup", "řidič"]}, f)  # ruční položka se neodebere
+    assert core.load_blacklist(f) == ["řidič", "kuchař"] and core.BL_LEARNED_HEADER not in f.read_text(encoding="utf-8")
+
+
+def test_learned_blacklist_blocks_and_hard_rules_stay():
+    assert not _decide("Obchodní zástupce pro výrobní firmu", profiles=PROFILES).keep  # kat. 4 ho už nepouští
+    assert _decide("Osobní bankéř senior", profiles=PROFILES).keep
+    j = core.Job("Osobní bankéř senior", "F", "Pardubice", "jobs.cz", "https://x/1")
+    assert core.decide(j, lambda: "", PROFILES, ["bankéř senior"]).reason == "blacklist"  # naučený výraz platí jako ruční
+    j = core.Job("Bankéř senior, noční směny", "F", "Pardubice", "jobs.cz", "https://x/1")
+    assert core.decide(j, lambda: "", PROFILES, []).reason == "noc"  # tvrdá pravidla dál platí
+
+
+def test_learn_blacklist_skips_terms_that_are_categories(monkeypatch, tmp_path):
+    rows = [{"key": (f"asistent prodeje {i}", "f", "p"), "status": "Vyřazeno", "id": "", "url": "", "created": ""} for i in range(6)] \
+        + [{"key": (f"administrativní pracovník přes agenturu {i}", "f", "p"), "status": "Vyřazeno", "id": "", "url": "", "created": ""}
+           for i in range(6)]
+    class N:
+        def __init__(self, *a): pass
+        def load_rows(self): return rows
+        def close(self): pass
+    monkeypatch.setattr(core, "Notion", N)
+    monkeypatch.setenv("NOTION_TOKEN", "t"); monkeypatch.setenv("NOTION_DATABASE_ID", "d")
+    monkeypatch.setattr(core, "load_dotenv", lambda: None)
+    bl = tmp_path / "blacklist.txt"; bl.write_text("řidič\n", encoding="utf-8")
+    monkeypatch.setattr(core, "BLACKLIST_FILE", bl)
+    monkeypatch.setattr(core, "load_blacklist", lambda path=bl: _load_bl(path))
+    monkeypatch.setattr(core, "learned_blacklist", lambda path=bl: _learned(path))
+    z = core.learn_blacklist(None, zapsat=False)
+    assert any(p["vyraz"] == "asistent prodeje" for p in z["rozpor_s_oborem"])  # kat. 2: blacklist ho nesmí zabít
+    assert any(p["vyraz"] == "přes agenturu" for p in z["pridat"])  # upřesnění, které obor neurčuje, se naučí
+
+
+_load_bl, _learned = core.load_blacklist, core.learned_blacklist

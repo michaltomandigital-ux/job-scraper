@@ -138,6 +138,11 @@ INPUT_HOSTS = {"www.jobs.cz": "jobs.cz", "www.jenprace.cz": "jenprace.cz", "www.
 REDIRECT_LINKS = {"www.jenprace.cz": "/newsletter/go", "r.emailing2.prace.cz": "/tr/cl/"}
 OFFER_PATH_RE = re.compile(r"^/(rpd/\d+|nabidka/[\w-]+)")  # jen detail inzerátu (ne odhlášení apod.)
 
+# učení blacklistu (`--blacklist`): Notion stav "Vyřazeno" = nechci, ostatní stavy kromě "Nový" + reakce z Gmailu = chci
+STATUS_REJECTED = "Vyřazeno"
+BL_LEARNED_HEADER = "# --- naučeno z Notionu (stav Vyřazeno); spravuje core.learn_blacklist, ručně neupravovat ---"
+BL_MIN_PHRASE, BL_MIN_WORD = 5, 8  # kolik vyřazených nabídek (které filtr pustí) musí výraz mít; jedno slovo je riskantnější
+
 # ladění oborů podle reakcí (reakce.json, `--obory`)
 REACTIONS_FILE = ROOT / "reakce.json"
 LEARN_ADD_DAYS, LEARN_ADD_MIN = 60, 2  # nový obor: aspoň 2 reakce za 60 dní
@@ -427,6 +432,98 @@ def learn(nove_path: str | None, zapsat: bool) -> dict:
         REACTIONS_FILE.write_text(json.dumps(reakce, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         zmeny["zapsano"] = apply_obory(zmeny)
     return zmeny
+
+
+def _common_prefix(words: list[str]) -> str:
+    p = words[0]
+    for w in words[1:]:
+        while not w.startswith(p):
+            p = p[:-1]
+    return p
+
+
+def blacklist_navrhy(neg: list[str], pos: list[str], blacklist: list[str], learned: list[str]) -> dict:
+    """Výrazy k blacklistu z názvů (už normalizovaných, `norm_title`).
+
+    `neg` = vyřazené nabídky, které filtr pustí; `pos` = chtěné. Kandidát je dvouslovná fráze (>= BL_MIN_PHRASE
+    nabídek) nebo slovo (>= BL_MIN_WORD), který se NEOBJEVÍ v žádném chtěném názvu. `odebrat` = naučené výrazy,
+    které se mezitím objevily v chtěném názvu (ruční položky blacklistu se nikdy neodebírají)."""
+    words = lambda t: re.findall(r"[^\W\d_]+", t)
+    groups: dict[tuple, list[tuple]] = {}  # (kmen1, kmen2) nebo (kmen,) -> skutečné tvary v názvech
+    for t in neg:
+        w = words(t)
+        seen = set()
+        for a, b in zip(w, w[1:]):
+            if len(a) >= 3 and len(b) >= 4 and f"{a} {b}" in t and (k := (a[:6], b[:6])) not in seen:
+                seen.add(k); groups.setdefault(k, []).append((a, b))
+        for a in w:
+            if len(a) >= 5 and (k := (a[:6],)) not in seen:
+                seen.add(k); groups.setdefault(k, []).append((a,))
+    covered = lambda v: any(b in v or v in b for b in blacklist)
+    pridat = []
+    for k, forms in groups.items():
+        if len(forms) < (BL_MIN_PHRASE if len(k) == 2 else BL_MIN_WORD):
+            continue
+        if len(k) == 2:
+            first = {f[0] for f in forms}
+            v = f"{_common_prefix(sorted(first))} {_common_prefix([f[1] for f in forms])}"
+            if len(v.split()[0]) < 3 or len(v.split()[1]) < 4:
+                continue
+        else:
+            v = _common_prefix([f[0] for f in forms])
+            if len(v) < 5:
+                continue
+        if not covered(v) and not any(v in t for t in pos):
+            pridat.append({"vyraz": v, "pocet": len(forms)})
+    return {"pridat": sorted(pridat, key=lambda x: -x["pocet"]),
+            "odebrat": [v for v in learned if any(v in t for t in pos)]}
+
+
+def apply_blacklist(navrhy: dict, path: Path = BLACKLIST_FILE) -> bool:
+    """Přepíše jen naučenou sekci blacklist.txt (pod BL_LEARNED_HEADER). True = změna."""
+    text = Path(path).read_text(encoding="utf-8").rstrip("\n")
+    manual, _, learned_part = text.partition(BL_LEARNED_HEADER)
+    learned = [w.strip() for w in learned_part.splitlines() if w.strip() and not w.startswith("#")]
+    new = sorted((set(learned) - set(navrhy.get("odebrat", []))) | {p["vyraz"] for p in navrhy.get("pridat", [])})
+    if new == sorted(learned):
+        return False
+    body = manual.rstrip("\n") + ("\n\n" + BL_LEARNED_HEADER + "\n" + "\n".join(new) if new else "")
+    Path(path).write_text(body + "\n", encoding="utf-8")
+    return True
+
+
+def learned_blacklist(path: Path = BLACKLIST_FILE) -> list[str]:
+    _, _, part = Path(path).read_text(encoding="utf-8").partition(BL_LEARNED_HEADER)
+    return [w.strip() for w in part.splitlines() if w.strip() and not w.startswith("#")]
+
+
+def learn_blacklist(nove_path: str | None, zapsat: bool) -> dict:
+    """Učení blacklistu z Notionu (stav Vyřazeno vs. chtěné stavy). `nove_path` = JSON [{"nazev"}] chtěných názvů
+    z Gmailu (reakce, mimo repo): výraz, který se v nich objeví, se nepřidá a naučený se odebere."""
+    load_dotenv()
+    token, db_id = os.getenv("NOTION_TOKEN"), os.getenv("NOTION_DATABASE_ID")
+    if not token or not db_id:
+        raise SystemExit("Chybí NOTION_TOKEN nebo NOTION_DATABASE_ID")
+    notion = Notion(token, db_id)
+    try:
+        rows = notion.load_rows()
+    finally:
+        notion.close()
+    profiles, blacklist = load_profiles(), load_blacklist()
+    learned = learned_blacklist()
+    manual = [b for b in blacklist if b not in learned]
+    passes = lambda t: decide(Job(t, "F", "", "", ""), lambda: None, profiles, manual).keep  # bez naučených: jinak by se nic nenašlo
+    neg = [norm_title(r["key"][0]) for r in rows if r["status"] == STATUS_REJECTED and passes(r["key"][0])]
+    pos = [norm_title(r["key"][0]) for r in rows if r["status"] not in (STATUS_REJECTED, STATUS_NEW)]
+    if nove_path:
+        pos += [norm_title(r["nazev"]) for r in json.loads(Path(nove_path).read_text(encoding="utf-8"))]
+    navrhy = blacklist_navrhy(neg, pos, manual, learned)
+    # výraz, který sám odpovídá oboru, by blokoval typ práce ze zadání: o oborech rozhodují reakce (learn), ne blacklist
+    navrhy["rozpor_s_oborem"] = [p for p in navrhy["pridat"] if classify(p["vyraz"], None, profiles)]
+    navrhy["pridat"] = [p for p in navrhy["pridat"] if p not in navrhy["rozpor_s_oborem"]]
+    navrhy["vyrazenych_k_uceni"], navrhy["chtenych"] = len(neg), len(pos)
+    navrhy["zapsano"] = zapsat and apply_blacklist(navrhy)
+    return navrhy
 
 
 # ---------------------------------------------------------------- newslettery (vstup ze souboru)
