@@ -1262,3 +1262,19 @@ def test_newsletter_with_no_usable_link_is_reported(monkeypatch):
     jobs = [core.Job("X", "F", "Hradec Králové", "newsletter", "https://www.jenprace.cz/newsletter/go?id=1")]
     res = core.run([], dry_run=True, jobs=jobs)
     assert core.portal_problems(res) == {"newsletter": "error (žádný z 1 odkazů nešel převést na inzerát)"}
+
+
+def test_cli_crash_is_reported_to_telegram(monkeypatch):
+    import scrape
+    sent = []
+    monkeypatch.setattr(core, "run", lambda *a, **k: (_ for _ in ()).throw(httpx.ConnectError("https://api.telegram.org/botTAJNE")))
+    monkeypatch.setattr(core, "telegram_configured", lambda: True)
+    monkeypatch.setattr(core, "telegram_send", sent.append)
+    monkeypatch.setattr("sys.argv", ["scrape.py", "--notify"])
+    with pytest.raises(httpx.ConnectError):
+        scrape.main()
+    assert sent == ["<b>⚠️ Scraping selhal</b>\nConnectError"]  # jen typ chyby, URL s tokenem ne
+    monkeypatch.setattr("sys.argv", ["scrape.py", "--notify", "--dry-run"])
+    with pytest.raises(httpx.ConnectError):
+        scrape.main()
+    assert len(sent) == 1  # dry-run nic neposílá

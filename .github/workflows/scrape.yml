@@ -4,7 +4,7 @@ on:
   schedule:
     # UTC: po, st, pá v 6:17 českého času v zimě, 7:17 v létě
     - cron: "17 5 * * 1,3,5"
-  # po schválení (merge) opravy parseru z healthcheck.yml doběhne ostrý běh (okno MAX_POSTED_DAYS = 14 dní)
+  # po ručním merge opravy parseru z healthcheck.yml doběhne ostrý běh (okno MAX_POSTED_DAYS = 14 dní)
   pull_request:
     types: [closed]
     branches: [main]
@@ -14,6 +14,10 @@ on:
         description: "Jen vypsat, nic nezapisovat do Notionu ani do Telegramu"
         type: boolean
         default: true
+      po_oprave:
+        description: "Běh po automatické opravě: při další chybě jen hlásit, novou opravu nespouštět (ochrana proti smyčce)"
+        type: boolean
+        default: false
 
 # nikdy dva ostré běhy najednou (stejně jako .run.lock lokálně)
 concurrency:
@@ -31,6 +35,14 @@ jobs:
       (github.event.pull_request.merged && contains(github.event.pull_request.labels.*.name, 'oprava-portalu'))
     runs-on: ubuntu-latest
     timeout-minutes: 90  # běh podle profese.json (30 dotazů x lokality x stránky x pauza 2 s) je dlouhý
+    permissions:
+      contents: read
+      actions: write  # při změně webu portálu hned spustí healthcheck.yml (ten parser opraví)
+    outputs:
+      kind: ${{ steps.scrape.outputs.kind }}
+    env:
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+      AUTO_FIX: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.dry_run || inputs.po_oprave)) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,6 +56,7 @@ jobs:
       - run: pip install -r requirements.txt
 
       - name: Scrape
+        id: scrape
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           NOTION_DATABASE_ID: ${{ secrets.NOTION_DATABASE_ID }}
@@ -52,12 +65,129 @@ jobs:
           # volitelné: jedno klíčové slovo na řádek (Settings -> Secrets and variables -> Actions -> Variables)
           # prázdné = hledání podle profese.json, stejně jako lokálně `py scrape.py`
           KEYWORDS: ${{ vars.SCRAPE_KEYWORDS }}
-          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           PYTHONIOENCODING: utf-8
         run: |
           mapfile -t KW < <(printf '%s\n' "$KEYWORDS" | sed '/^[[:space:]]*$/d')
-          if [ "$DRY_RUN" = "true" ]; then
-            python scrape.py "${KW[@]}" --dry-run
-          else
-            python scrape.py "${KW[@]}" --notify
+          mode="--notify"; [ "$DRY_RUN" = "true" ] && mode="--dry-run"
+          python scrape.py "${KW[@]}" $mode 2>&1 | tee scrape.log
+          rc=${PIPESTATUS[0]}
+          # druh chyby: web = portál změnil web (opraví healthcheck), crash = pád skriptu (opraví job fix)
+          kind=ok
+          if [ "$rc" != "0" ]; then
+            if grep -q "Traceback" scrape.log; then kind=crash
+            elif grep -q "portál změnil web" scrape.log; then kind=web
+            else kind=other; fi  # problém na straně portálu: v kódu není co opravit, zpráva už odešla
           fi
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+
+      - name: Oprava parseru hned (healthcheck)
+        if: steps.scrape.outputs.kind == 'web' && env.AUTO_FIX == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run healthcheck.yml --repo "$GITHUB_REPOSITORY"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.scrape.outputs.kind == 'crash'
+        with:
+          name: scrape-log
+          path: scrape.log
+          retention-days: 7
+
+      - name: Výsledek
+        run: exit ${{ steps.scrape.outputs.rc }}  # chyba = červený běh a e-mail od GitHubu
+
+  fix:
+    # pád skriptu: Claude Code najde příčinu podle logu; s prošlými testy se oprava sama mergne a scraping se zopakuje
+    needs: run
+    if: always() && needs.run.outputs.kind == 'crash' && !(github.event_name == 'workflow_dispatch' && (inputs.dry_run || inputs.po_oprave))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false  # Claude nemá token pro push
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements-dev.txt
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: scrape-log
+
+      - name: Návrh opravy (Claude Code)
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}  # jediné tajemství v tomto kroku
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          ask() { claude -p "$1" --allowedTools "Read,Edit,Write,Glob,Grep,Bash(python -m pytest:*)" --max-turns 40; }
+          ask "$(cat .github/oprava-padu.md)
+
+          LOG (konec):
+          $(tail -80 scrape.log)" > claude_summary.txt || echo "Claude Code skončil chybou." >> claude_summary.txt
+          if ! python -m pytest -q > pytest_try.txt 2>&1; then  # druhý pokus s výstupem testů
+            ask "$(cat .github/oprava-padu.md)
+
+          Tvoje předchozí oprava neprošla testy. Výstup:
+          $(tail -40 pytest_try.txt)" >> claude_summary.txt || true
+          fi
+          cat claude_summary.txt
+
+      - name: Ověření
+        id: verify
+        run: |
+          set +e
+          changed=$(git status --porcelain | awk '{print $2}' | grep -vE '^(scrape\.log|claude_summary\.txt|pytest_try\.txt)$')
+          echo "$changed"
+          bad=$(echo "$changed" | grep -vE '^(core\.py|scrape\.py|test_core\.py|tests/fixtures/.*|tests/|DENIK\.md)$' | grep -v '^$')
+          if [ -z "$changed" ]; then echo "result=none" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ -n "$bad" ]; then echo "result=forbidden" >> "$GITHUB_OUTPUT"; echo "Změněny zakázané soubory: $bad"; exit 0; fi
+          python -m pytest -q > pytest.txt 2>&1 && echo "result=ok" >> "$GITHUB_OUTPUT" || echo "result=tests_failed" >> "$GITHUB_OUTPUT"
+          tail -3 pytest.txt
+
+      - name: Merge a nový běh
+        id: pr
+        if: steps.verify.outputs.result == 'ok'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          branch="oprava-padu/${GITHUB_RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add core.py scrape.py test_core.py tests DENIK.md
+          git commit -m "hotfix: pád scrapingu (návrh Claude Code, testy prošly)"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$branch"
+          { echo "Automatická oprava pádu ostrého scrapingu, testy prošly. Mergnuto automaticky."; echo
+            echo "### Shrnutí od Claude Code"; cat claude_summary.txt; echo
+            echo "### Testy"; echo '```'; tail -5 pytest.txt; echo '```'; } > body.md
+          url=$(gh pr create --base main --head "$branch" --title "hotfix: pád scrapingu" --body-file body.md)
+          gh pr merge "$url" --squash --delete-branch
+          gh workflow run scrape.yml --repo "$GITHUB_REPOSITORY" -f dry_run=false -f po_oprave=true
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Telegram
+        if: always()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RESULT: ${{ steps.verify.outputs.result }}
+          URL: ${{ steps.pr.outputs.url }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          case "$RESULT" in
+            ok) msg="🛠 Pád scrapingu opraven automaticky (testy prošly, mergnuto), scraping běží znovu: $URL" ;;
+            *) msg="⚠️ Pád scrapingu se nepodařilo opravit automaticky ($RESULT). Další pokus proběhne při příštím běhu: $RUN" ;;
+          esac
+          curl -s -o /dev/null -w "Telegram HTTP %{http_code}\n" \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" --data-urlencode "text=${msg}" \
+            --data-urlencode "disable_web_page_preview=true"
