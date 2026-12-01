@@ -10,8 +10,10 @@ Postup:
 2. Uprav jen selektory v `JOBS_CZ` / `JENPRACE_CZ` a podle potřeby příslušnou funkci `parse_jobs_cz` /
    `parse_jenprace_cz` v `core.py`. Parser musí dál vracet `Job` se stejnými poli; URL nabídky bez
    sledovacích parametrů jako dosud.
-3. Zkopíruj novou stránku do fixture daného portálu (přepiš starou) a uprav jeho test v `test_core.py`
-   (počet nabídek, data) tak, aby odpovídal nové stránce. Ostatní testy neměň.
+3. Nová stránka je už zkopírovaná ve `tests/fixtures/<portál s _ místo tečky>_aktualni.html`
+   (např. `jobs_cz_aktualni.html`). Test parseru daného portálu v `test_core.py` přepni na tuto fixture
+   a uprav (počet nabídek, firma, místo, datum, tvar URL) podle nové stránky. Starou fixture nemaž ani
+   nepřepisuj: čtou ji testy kontroly portálu. Ostatní testy neměň.
 4. Spusť `python -m pytest -q`. Všechny testy musí projít.
 5. Do `DENIK.md` do sekce „Portály“ připiš jeden řádek: datum, co se na portálu změnilo, nové selektory.
 

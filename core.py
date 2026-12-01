@@ -1038,7 +1038,9 @@ def _process(notion: Notion, keywords: list[str] | None, dry_run: bool, jobs: li
                     candidates[url] = j
                 else:
                     bad += 1
-            result["portals"]["newsletter"] = f"ok ({len(candidates)})" + (f", {bad} odkazů nepoužitelných" if bad else "")
+            # žádný použitelný odkaz = portál změnil sledovací odkazy; stav nesmí začínat „ok“, jinak by se nehlásil
+            result["portals"]["newsletter"] = (f"error (žádný z {bad} odkazů nešel převést na inzerát)" if bad and not candidates
+                                               else f"ok ({len(candidates)})" + (f", {bad} odkazů nepoužitelných" if bad else ""))
         for name in PORTALS if jobs is None else ():
             state, info, _ = check_portal(client, name)  # nejdřív kontrola, rozbitý portál se neprochází
             if state not in ("ok", "degraded"):
