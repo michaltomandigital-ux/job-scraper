@@ -344,7 +344,7 @@
  {
   "datum": "2026-11-27",
   "typ": "odeslano",
-  "kategorie": "",
+  "kategorie": "9 Bankovnictví",
   "navrh_oboru": "Bankovnictví"
  },
  {
@@ -357,6 +357,12 @@
   "datum": "2026-11-30",
   "typ": "odeslano",
   "kategorie": "3 Retail management",
+  "navrh_oboru": ""
+ },
+ {
+  "datum": "2026-12-01",
+  "typ": "odeslano",
+  "kategorie": "9 Bankovnictví",
   "navrh_oboru": ""
  }
 ]
