@@ -14,6 +14,7 @@ Zadání a pravidla jsou v `CLAUDE.md`. Tady je historie a to, co se ověřilo n
 - 2026-11-25: `blacklist.txt` +stavbyvedouc, tech lead, disponent, dokumentarist (šum z dry-runu v GitHub Actions, např. „Stavbyvedoucí senior“, „Tech Lead Product Security“, „Disponent MKD“, „Dokumentarista IPS“; na pokyn uživatele). `nákupč` NEPŘIDÁNO: koliduje s „asistent nákupčího“ v `profese.json`.
 
 ## Newslettery (od 2026-12-01)
+- 2026-12-02: prace.cz hlásil „odkazů nepoužitelných“: robots.txt `r.emailing2.prace.cz` je `Disallow: /`, sledovací odkazy se proto zahazovaly. Na pokyn uživatele se odkazy newsletteru (`REDIRECT_LINKS`) rozbalují bez robots (GET bez následování, jako klik). Přidán jenfirmy.cz (`nabidky@jenfirmy.cz`): `newsletter/go` potřebuje `mid` + `id` (jen `id` = 404), cíl `www.jenfirmy.cz/nabidka/<kód>/<slug>`. Ověřeno živě.
 - Rozvrh úlohy: 2× denně ve 12 a 21 h (newslettery chodí ve vlnách 9–11 h a 18–20 h, ~3,7/den; odpovědi HR ~1,8/den). Původně každou hodinu, většina běhů by byla prázdná. Když newslettery přinesou víc nabídek do Notionu, četnost zvýšit (např. 8, 12, 19, 21 h).
 - jenprace.cz: odkaz `newsletter/go?id=<číslo>&src=job` vrací 302 na `/nabidka/<kód>/<slug>` (stačí `id`, bez `mid`/`sid`). prace.cz: nabídky jen přes Brevo `r.emailing2.prace.cz/tr/cl/...` → 302 na `prace.cz/nabidka/<uuid>?emailToken=…` (token se zahodí). Ověřeno živě 2026-12-01.
 - Dry-run 3 nabídek z newsletteru: Skladník už v Notionu (URL shodná se scrapingem), Koordinátor distribuce vyřazen (ŘP je nutností), Řidič sk. C blacklist.
