@@ -1101,7 +1101,7 @@ def test_obory_zmeny_rules():
     assert z["zapnout"] == ["9 Vypnutý"]
 
 
-def test_obory_zmeny_off_counts_reactions_not_days():
+def test_obory_zmeny_off_counts_reactions_not_days(monkeypatch):
     today = date(2026, 12, 1)
     r = lambda d, kat: {"datum": d, "kategorie": kat, "navrh_oboru": ""}
     old = [r("2026-01-05", "1 A"), r("2026-01-05", "2 B"), r("2026-01-05", "3 C")]
@@ -1112,6 +1112,8 @@ def test_obory_zmeny_off_counts_reactions_not_days():
     assert core.obory_zmeny(old + other, ["1 A", "2 B", "3 C", "4 D"], [], today)["vypnout"] == []
     z = core.obory_zmeny(old + other + [r("2026-11-21", "4 D")], ["1 A", "2 B", "3 C", "4 D", "5 E"], [], today)
     assert z["vypnout"] == ["3 C", "5 E"]
+    monkeypatch.setattr(core, "LEARN_OFF_FROM", {"3 C": "2026-11-21"})  # ruční odklad: počítá se až od data
+    assert core.obory_zmeny(old + other + [r("2026-11-21", "4 D")], ["3 C"], [], today)["vypnout"] == []
 
 
 def test_apply_obory_moves_categories_and_keeps_priority(tmp_path):

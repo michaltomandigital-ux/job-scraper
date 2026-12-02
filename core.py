@@ -152,6 +152,8 @@ REACTIONS_FILE = ROOT / "reakce.json"
 LEARN_ADD_DAYS, LEARN_ADD_MIN, LEARN_ADD_WEEKS = 60, 3, 2  # nový obor: >= 3 reakce za 60 dní ve >= 2 různých týdnech
 LEARN_OFF_GAP = 30  # vypnout obor, když od jeho poslední reakce přišlo >= 30 reakcí do jiných oborů (kalendář nehraje roli)
 LEARN_NEVER_OFF = {1, 2}  # hlavní obory (číslo v názvu) se automaticky nevypínají nikdy
+# ruční odklad vypnutí: reakce jinam se oboru počítají až od tohoto data (zadání uživatele 2026-12-02: Marketing nechat)
+LEARN_OFF_FROM = {"7 Marketing a e-commerce": "2026-12-02"}
 
 CZ_MONTHS = {
     "ledna": 1, "února": 2, "března": 3, "dubna": 4, "května": 5, "června": 6,
@@ -398,7 +400,7 @@ def obory_zmeny(reakce: list[dict], aktivni: list[str], vypnute: list[str], toda
 
     def gap(c: str) -> int:  # počet reakcí po poslední reakci oboru c (bez reakce vůbec = všechny)
         last = max((i for i, r in enumerate(ordered) if r.get("kategorie") == c), default=-1)
-        return len(ordered) - last - 1
+        return sum(1 for r in ordered[last + 1:] if r["datum"] >= LEARN_OFF_FROM.get(c, ""))
 
     protected = lambda c: int(c.split()[0]) in LEARN_NEVER_OFF if c.split()[0].isdigit() else False
     return {
