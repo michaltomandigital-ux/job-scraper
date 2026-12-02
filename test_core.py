@@ -922,7 +922,7 @@ def test_hard_rules_guard():
     """Strážce tvrdých pravidel z CLAUDE.md: automatický hot-fix je nesmí změnit."""
     assert core.MAX_POSTED_DAYS == 14 and core.MAX_PAGES == 5 and core.REQUEST_PAUSE >= 2
     assert core.ALLOWED_POST_HOSTS == {"api.notion.com", "api.telegram.org"}
-    assert set(core.INPUT_HOSTS) == {"www.jobs.cz", "www.jenprace.cz", "www.prace.cz"}
+    assert set(core.INPUT_HOSTS) == {"www.jobs.cz", "www.jenprace.cz", "www.prace.cz", "www.jenfirmy.cz"}
     assert core.USER_AGENT.isascii() and "GET only" in core.USER_AGENT
 
 
@@ -949,21 +949,24 @@ class _Resp:
 
 def test_resolve_offer_url_reads_only_location(monkeypatch):
     calls = []
+    loc = {"go": "https://www.jenprace.cz/nabidka/praoad/koordinator?utm_jpid=x",
+           "jf": "https://www.jenfirmy.cz/nabidka/qmmmnl/skladnik?utm_jpid=x",
+           "of": "https://www.prace.cz/nabidka/fd87b552-6f1f-4919-8220-8790e061dc0e?emailToken=x&rps=1",
+           "cl": "https://www.prace.cz/odhlaseni?authToken=x"}
 
     class C:
         def get(self, url, follow_redirects=True):
             calls.append((url, follow_redirects))
-            return _Resp({"go": "https://www.jenprace.cz/nabidka/praoad/koordinator?utm_jpid=x",
-                          "cl": "https://www.prace.cz/odhlaseni?authToken=x"}[url[-2:]])
-    allow = type("R", (), {"can_fetch": lambda self, ua, u: True})()
+            return _Resp(loc[url[-2:]])
     monkeypatch.setattr(core, "time", type("T", (), {"sleep": staticmethod(lambda s: None)}))
-    cache = {"www.jenprace.cz": allow, "r.emailing2.prace.cz": allow}
-    assert core.resolve_offer_url(C(), "https://www.jenprace.cz/newsletter/go?id=1&go", cache) == \
-        "https://www.jenprace.cz/nabidka/praoad/koordinator"  # bez osobních parametrů
-    assert core.resolve_offer_url(C(), "https://r.emailing2.prace.cz/tr/cl/abcl", cache) is None  # odhlášení != inzerát
+    assert core.resolve_offer_url(C(), "https://www.jenprace.cz/newsletter/go?id=1&go") ==         "https://www.jenprace.cz/nabidka/praoad/koordinator"  # bez osobních parametrů
+    assert core.resolve_offer_url(C(), "https://www.jenfirmy.cz/newsletter/go?mid=m&id=1&jf") ==         "https://www.jenfirmy.cz/nabidka/qmmmnl/skladnik"
+    # r.emailing2.prace.cz má robots Disallow: /, osobní odkaz z e-mailu se přesto rozbalí (robots se nečte)
+    assert core.resolve_offer_url(C(), "https://r.emailing2.prace.cz/tr/cl/abof") ==         "https://www.prace.cz/nabidka/fd87b552-6f1f-4919-8220-8790e061dc0e"
+    assert core.resolve_offer_url(C(), "https://r.emailing2.prace.cz/tr/cl/abcl") is None  # odhlášení != inzerát
     assert all(not follow for _, follow in calls)  # přesměrování se nikdy nenásleduje
-    assert core.resolve_offer_url(C(), "https://www.jobs.cz/rpd/123?utm=x", cache) == "https://www.jobs.cz/rpd/123/"
-    assert len(calls) == 2  # přímý odkaz se nestahuje
+    assert core.resolve_offer_url(C(), "https://www.jobs.cz/rpd/123?utm=x") == "https://www.jobs.cz/rpd/123/"
+    assert len(calls) == 4  # přímý odkaz se nestahuje
 
 
 def test_newsletter_run_skips_portals_and_uses_whitelist(monkeypatch):
@@ -973,7 +976,7 @@ def test_newsletter_run_skips_portals_and_uses_whitelist(monkeypatch):
     monkeypatch.setattr(core, "load_dotenv", lambda: None)
     monkeypatch.setattr(core, "Notion", lambda *a: n)
     monkeypatch.setattr(core, "search_portal", lambda *a: pytest.fail("portály se při newsletteru neprohledávají"))
-    monkeypatch.setattr(core, "resolve_offer_url", lambda c, url, r: url)
+    monkeypatch.setattr(core, "resolve_offer_url", lambda c, url: url)
     monkeypatch.setattr(core, "fetch_detail_text", lambda *a: "Příchozí hovory")
     mk = lambda i, t: core.Job(t, "Firma", "Hradec Králové", "newsletter", f"https://www.jobs.cz/rpd/{i}/")
     res = core.run([], jobs=[mk(1, "Specialista zákaznické péče"), mk(2, "Operátor výroby"), mk(3, "Řidič sk. C")])

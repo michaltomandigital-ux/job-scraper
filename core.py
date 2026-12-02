@@ -133,9 +133,10 @@ REASON_LABELS = {
 TRANSIENT_REASONS = {"detail_nedostupny"}  # dočasné: nelogovat do skip-listu, příště se vyhodnotí znovu
 
 # newslettery z Gmailu (vstup ze souboru, `--vstup`): jen detaily těchto portálů
-INPUT_HOSTS = {"www.jobs.cz": "jobs.cz", "www.jenprace.cz": "jenprace.cz", "www.prace.cz": "prace.cz"}
+INPUT_HOSTS = {"www.jobs.cz": "jobs.cz", "www.jenprace.cz": "jenprace.cz", "www.prace.cz": "prace.cz",
+               "www.jenfirmy.cz": "jenfirmy.cz"}
 # sledovací odkazy newsletterů: přečte se jen hlavička Location (přesměrování se NIKDY nenásleduje)
-REDIRECT_LINKS = {"www.jenprace.cz": "/newsletter/go", "r.emailing2.prace.cz": "/tr/cl/"}
+REDIRECT_LINKS = {"www.jenprace.cz": "/newsletter/go", "www.jenfirmy.cz": "/newsletter/go", "r.emailing2.prace.cz": "/tr/cl/"}
 OFFER_PATH_RE = re.compile(r"^/(rpd/\d+|nabidka/[\w-]+)")  # jen detail inzerátu (ne odhlášení apod.)
 
 # učení blacklistu (`--blacklist`): Notion stav "Vyřazeno" = nechci, ostatní stavy kromě "Nový" + reakce z Gmailu = chci
@@ -544,15 +545,12 @@ def load_input_jobs(path: Path) -> tuple[list[Job], list[str]]:
     return jobs, dropped
 
 
-def resolve_offer_url(client: httpx.Client, url: str, robots_cache: dict) -> str | None:
+def resolve_offer_url(client: httpx.Client, url: str) -> str | None:
     """Sledovací odkaz newsletteru -> čistá URL detailu (bez query). Přímý odkaz jen očistí. None = nepoužitelné."""
     u = urlparse(url)
     if u.hostname in REDIRECT_LINKS and u.path.startswith(REDIRECT_LINKS[u.hostname]):
+        # bez robots: osobní odkaz z e-mailu uživatele = klik (r.emailing2.prace.cz má Disallow: /); detail robots hlídá
         try:
-            if u.netloc not in robots_cache:
-                robots_cache[u.netloc] = robots_parser(client, f"{u.scheme}://{u.netloc}")
-            if not robots_cache[u.netloc].can_fetch(USER_AGENT, url):
-                return None
             time.sleep(REQUEST_PAUSE)
             r = client.get(url, follow_redirects=False)  # jen Location; cíl (i případné odhlášení) se neotevírá
         except httpx.HTTPError:
@@ -1129,7 +1127,7 @@ def _process(notion: Notion, keywords: list[str] | None, dry_run: bool, jobs: li
         if jobs is not None:  # newsletter: sledovací odkazy -> čisté URL detailu, portály se neprohledávají
             bad = 0
             for j in jobs:
-                url = resolve_offer_url(client, j.url, robots_cache)
+                url = resolve_offer_url(client, j.url)
                 if url:
                     j.url, j.portal = url, INPUT_HOSTS[urlparse(url).hostname]
                     candidates[url] = j
