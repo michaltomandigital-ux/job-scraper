@@ -1091,15 +1091,27 @@ def test_obory_zmeny_rules():
     today = date(2026, 12, 1)
     r = lambda d, kat="", navrh="": {"datum": d, "nazev": "X", "url": f"https://www.jobs.cz/rpd/{d}/",
                                      "kategorie": kat, "navrh_oboru": navrh}
-    reakce = [r("2026-11-20", navrh="Pojišťovnictví"), r("2026-11-25", navrh="Pojišťovnictví"),
-              r("2026-11-26", navrh="HR"), r("2026-11-27", "9 Vypnutý")] + [r("2026-11-28", "1 A")] * 7 \
-        + [r("2026-08-01", "2 B")]  # starší než 90 dní: B se už nepočítá, historie ale stačí
-    z = core.obory_zmeny(reakce, ["1 A", "2 B", "3 C"], ["9 Vypnutý"], today)
-    assert [p["obor"] for p in z["pridat"]] == ["Pojišťovnictví"] and z["pridat"][0]["pocet"] == 2
+    # přidání: 3 reakce ve 2 týdnech projdou; 3 reakce z jednoho týdne (jeden večer) ani 2 reakce ne
+    reakce = [r("2026-11-10", navrh="Pojišťovnictví"), r("2026-11-20", navrh="Pojišťovnictví"),
+              r("2026-11-21", navrh="Pojišťovnictví"), r("2026-11-24", navrh="HR"), r("2026-11-25", navrh="HR"),
+              r("2026-11-26", navrh="HR"), r("2026-11-26", navrh="Logistika"), r("2026-11-27", navrh="Logistika"),
+              r("2026-11-27", "9 Vypnutý"), r("2026-09-01", navrh="Staré")]
+    z = core.obory_zmeny(reakce, [], ["9 Vypnutý"], today)
+    assert z["pridat"] == [{"obor": "Pojišťovnictví", "pocet": 3}]
     assert z["zapnout"] == ["9 Vypnutý"]
-    assert z["vypnout"] == ["2 B", "3 C"]
-    assert core.obory_zmeny(reakce[:-1], ["1 A", "2 B"], [], today)["vypnout"] == []  # krátká historie: nic nevypínat
-    assert core.obory_zmeny(reakce[:3] + [r("2026-08-01", "1 A")], ["2 B"], [], today)["vypnout"] == []  # málo reakcí
+
+
+def test_obory_zmeny_off_counts_reactions_not_days():
+    today = date(2026, 12, 1)
+    r = lambda d, kat: {"datum": d, "kategorie": kat, "navrh_oboru": ""}
+    old = [r("2026-01-05", "1 A"), r("2026-01-05", "2 B"), r("2026-01-05", "3 C")]
+    # dlouhá pauza bez reakcí: nic se nevypne, i když je poslední reakce C rok stará
+    assert core.obory_zmeny(old, ["1 A", "2 B", "3 C"], [], today)["vypnout"] == []
+    # 29 reakcí jinam po poslední reakci C: ještě ne; 30.: vypnout C i obor bez reakce vůbec, hlavní obory 1 a 2 nikdy
+    other = [r("2026-11-20", "4 D")] * 29
+    assert core.obory_zmeny(old + other, ["1 A", "2 B", "3 C", "4 D"], [], today)["vypnout"] == []
+    z = core.obory_zmeny(old + other + [r("2026-11-21", "4 D")], ["1 A", "2 B", "3 C", "4 D", "5 E"], [], today)
+    assert z["vypnout"] == ["3 C", "5 E"]
 
 
 def test_apply_obory_moves_categories_and_keeps_priority(tmp_path):

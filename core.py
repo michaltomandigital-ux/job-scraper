@@ -149,8 +149,9 @@ BL_MIN_PHRASE, BL_MIN_WORD = 5, 8  # kolik vyřazených nabídek (které filtr p
 
 # ladění oborů podle reakcí (reakce.json, `--obory`)
 REACTIONS_FILE = ROOT / "reakce.json"
-LEARN_ADD_DAYS, LEARN_ADD_MIN = 60, 2  # nový obor: aspoň 2 reakce za 60 dní
-LEARN_OFF_DAYS, LEARN_OFF_MIN_TOTAL = 90, 10  # vypnout obor bez reakce za 90 dní (když reakcí celkem >= 10)
+LEARN_ADD_DAYS, LEARN_ADD_MIN, LEARN_ADD_WEEKS = 60, 3, 2  # nový obor: >= 3 reakce za 60 dní ve >= 2 různých týdnech
+LEARN_OFF_GAP = 30  # vypnout obor, když od jeho poslední reakce přišlo >= 30 reakcí do jiných oborů (kalendář nehraje roli)
+LEARN_NEVER_OFF = {1, 2}  # hlavní obory (číslo v názvu) se automaticky nevypínají nikdy
 
 CZ_MONTHS = {
     "ledna": 1, "února": 2, "března": 3, "dubna": 4, "května": 5, "června": 6,
@@ -380,22 +381,31 @@ def classify(title: str, text: str | None, profiles: list[dict]) -> str:
 
 
 def obory_zmeny(reakce: list[dict], aktivni: list[str], vypnute: list[str], today: date | None = None) -> dict:
-    """Deterministická pravidla nad reakcemi -> {"pridat": [...], "zapnout": [...], "vypnout": [...]}."""
+    """Deterministická pravidla nad reakcemi -> {"pridat": [...], "zapnout": [...], "vypnout": [...]}.
+
+    Přidat: návrh oboru s >= LEARN_ADD_MIN reakcemi za LEARN_ADD_DAYS dní ve >= LEARN_ADD_WEEKS různých týdnech
+    (jeden večer rozesílání = jeden signál). Vypnout: od poslední reakce oboru přišlo >= LEARN_OFF_GAP jiných
+    reakcí; počítá se v reakcích, ne ve dnech, takže pauza v hledání práce nic nevypne. Obory LEARN_NEVER_OFF nikdy."""
     today = today or date.today()
-    since = lambda days: (today - timedelta(days=days)).isoformat()
-    recent_add = [r for r in reakce if r["datum"] >= since(LEARN_ADD_DAYS)]
-    recent_off = [r for r in reakce if r["datum"] >= since(LEARN_OFF_DAYS)]
-    navrhy: dict[str, int] = {}
+    since = (today - timedelta(days=LEARN_ADD_DAYS)).isoformat()
+    recent_add = [r for r in reakce if r["datum"] >= since]
+    navrhy: dict[str, list[str]] = {}
     for r in recent_add:
         if not r.get("kategorie") and r.get("navrh_oboru"):
-            navrhy[r["navrh_oboru"]] = navrhy.get(r["navrh_oboru"], 0) + 1
-    used = {r.get("kategorie") for r in recent_off}
-    enough_history = bool(reakce) and min(r["datum"] for r in reakce) <= since(LEARN_OFF_DAYS)
+            navrhy.setdefault(r["navrh_oboru"], []).append(r["datum"])
+    week = lambda d: date.fromisoformat(d).isocalendar()[:2]
+    ordered = sorted(reakce, key=lambda r: r["datum"])
+
+    def gap(c: str) -> int:  # počet reakcí po poslední reakci oboru c (bez reakce vůbec = všechny)
+        last = max((i for i, r in enumerate(ordered) if r.get("kategorie") == c), default=-1)
+        return len(ordered) - last - 1
+
+    protected = lambda c: int(c.split()[0]) in LEARN_NEVER_OFF if c.split()[0].isdigit() else False
     return {
-        "pridat": [{"obor": k, "pocet": v} for k, v in navrhy.items() if v >= LEARN_ADD_MIN],
+        "pridat": [{"obor": k, "pocet": len(v)} for k, v in navrhy.items()
+                   if len(v) >= LEARN_ADD_MIN and len({week(d) for d in v}) >= LEARN_ADD_WEEKS],
         "zapnout": [c for c in vypnute if any(r.get("kategorie") == c for r in recent_add)],
-        "vypnout": [c for c in aktivni if c not in used]
-                   if enough_history and len(recent_off) >= LEARN_OFF_MIN_TOTAL else [],
+        "vypnout": [c for c in aktivni if not protected(c) and gap(c) >= LEARN_OFF_GAP],
     }
 
 
