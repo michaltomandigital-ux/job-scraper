@@ -324,6 +324,8 @@ def decide(job: "Job", fetch, profiles: list[dict] | None = None, blacklist=()) 
     if hard:
         return Decision(False, hard[0], note=f"název: {hard[1]}")
     cat = next((c for c in profiles or [] if any(p.search(title) for p in c["title"])), None)
+    if profiles and not cat and not any(c["signaly"] for c in profiles):
+        return Decision(False, "bez_shody")  # signály vypnuté: detail by nic nezměnil, nestahuje se
     text = fetch()
     if text is None:  # detail nešlo ověřit: shoda v názvu / ruční hledání se uloží (a počítá se), jinak nelze rozhodnout
         if cat or not profiles:
@@ -1119,6 +1121,7 @@ def _process(notion: Notion, keywords: list[str] | None, dry_run: bool, jobs: li
     keywords = keywords or search_keywords(profiles)
     blacklist = load_blacklist()
     result = {"new": [], "skipped_existing": 0, "skipped_rejected": 0, "excluded": {}, "from_detail": 0,
+              "manual_check": 0, "write_errors": 0, "first_write_error": "",
               "missing_columns": [c for c in OPTIONAL_COLS if c not in getattr(notion, "optional", OPTIONAL_COLS)],
               "portals": {}}
     candidates: dict[str, Job] = {}
@@ -1164,14 +1167,15 @@ def _process(notion: Notion, keywords: list[str] | None, dry_run: bool, jobs: li
     result["duplicates_archived"] = 0
     for page_id in dups:
         if not dry_run:
-            notion.archive(page_id)
+            try:
+                notion.archive(page_id)
+            except httpx.HTTPError:  # výpadek Notionu u jedné duplicity nesmí zahodit celý běh
+                result["write_errors"] += 1
+                continue
         result["duplicates_archived"] += 1
     existing_urls = {row["url"] for row in rows}
 
     # 2) nové kandidáty: o každém rozhoduje jediná funkce decide() (detail se stahuje jen když je potřeba)
-    result["manual_check"] = 0
-    result["write_errors"] = 0
-    result["first_write_error"] = ""
     # --dry-run vyhodnotí vše znovu (ladění pravidel); ostrý běh přeskočí nedávno vyřazené (nestahuje detail znovu)
     recent_rejects = set() if dry_run else load_recent_rejects()
     reject_rows: list[list[str]] = []
