@@ -129,8 +129,11 @@ REASON_LABELS = {
     "lokalita": "lokalita", "blacklist": "blacklist", "ridicak": "řidičské oprávnění", "vzv": "VZV",
     "noc": "noční směny", "nepretrzity": "nepřetržitý provoz", "trismenny": "třísměnný provoz",
     "pravidlo": "pravidlo kategorie", "bez_shody": "bez shody s obory", "detail_nedostupny": "detail nedostupný",
+    "url_nesedi": "URL neodpovídá názvu",
 }
-TRANSIENT_REASONS = {"detail_nedostupny"}  # dočasné: nelogovat do skip-listu, příště se vyhodnotí znovu
+# dočasné: nelogovat do skip-listu, příště se vyhodnotí znovu (url_nesedi: špatná URL patří jiné, třeba chtěné nabídce)
+TRANSIENT_REASONS = {"detail_nedostupny", "url_nesedi"}
+TITLE_MATCH_MIN = 0.75  # podíl slov názvu (bez slov z místa), která musí být v detailu newsletterové nabídky
 
 # newslettery z Gmailu (vstup ze souboru, `--vstup`): jen detaily těchto portálů
 INPUT_HOSTS = {"www.jobs.cz": "jobs.cz", "www.jenprace.cz": "jenprace.cz", "www.prace.cz": "prace.cz",
@@ -166,6 +169,7 @@ class Job:
     category: str = ""  # vyplní run() z decide()
     score: int = 0
     source: str = ""  # "název" / "detail"
+    from_newsletter: bool = False  # název a URL sepsal e-mail/agent, ne parser portálu: detail se musí shodovat s názvem
 
 
 class LayoutChanged(Exception):
@@ -260,6 +264,17 @@ def norm_title(title: str) -> str:
     return re.sub(r"\s+", " ", GENDER_RE.sub("", title)).lower()
 
 
+def title_matches(title: str, place: str, text: str) -> bool:
+    """Patří detail k nabídce s tímto názvem? Slova názvu (>= 4 znaky, bez slov z místa: „Hradec Králové“ je v každém
+    detailu z okolí) musí být v detailu aspoň z TITLE_MATCH_MIN. Bez porovnatelných slov = shoda."""
+    skip = set(re.findall(r"\w{4,}", place.lower()))
+    words = {w for w in re.findall(r"\w{4,}", norm_title(title)) if w not in skip}
+    if not words:
+        return True
+    hay = text.lower()
+    return sum(1 for w in words if w in hay) / len(words) >= TITLE_MATCH_MIN
+
+
 def hard_hit(text: str) -> tuple[str, str] | None:
     """(kód důvodu, zasažený úryvek) podle tvrdých pravidel (název i detail), jinak None. Dvousměnný provoz projde."""
     snippet = _licence_hit(text)
@@ -325,6 +340,8 @@ def decide(job: "Job", fetch, profiles: list[dict] | None = None, blacklist=()) 
         return Decision(False, hard[0], note=f"název: {hard[1]}")
     cat = next((c for c in profiles or [] if any(p.search(title) for p in c["title"])), None)
     text = fetch()
+    if text is not None and job.from_newsletter and not title_matches(job.title, job.place, text):
+        return Decision(False, "url_nesedi", note="detail neodpovídá názvu")  # posunuté/špatně spárované URL
     if text is None:  # detail nešlo ověřit: shoda v názvu / ruční hledání se uloží (a počítá se), jinak nelze rozhodnout
         if cat or not profiles:
             return Decision(True, "detail_neovereno", cat["nazev"] if cat else "", TITLE_SCORE if cat else 0,
@@ -528,10 +545,9 @@ def learn_blacklist(nove_path: str | None, zapsat: bool) -> dict:
 
 
 # ---------------------------------------------------------------- newslettery (vstup ze souboru)
-def load_input_jobs(path: Path) -> tuple[list[Job], list[str]]:
-    """JSON [{title, company, place, url}] od agenta (hranice důvěry) -> (nabídky, důvody zahozených položek)."""
+def _jobs_from_items(items) -> tuple[list[Job], list[str]]:
     jobs, dropped = [], []
-    for i, it in enumerate(json.loads(Path(path).read_text(encoding="utf-8"))):
+    for i, it in enumerate(items):
         if not isinstance(it, dict) or not all(isinstance(it.get(k), str) for k in ("title", "company", "place", "url")):
             dropped.append(f"#{i}: chybí pole")
             continue
@@ -541,8 +557,39 @@ def load_input_jobs(path: Path) -> tuple[list[Job], list[str]]:
             dropped.append(f"#{i}: nepovolený odkaz ({host})")
             continue
         jobs.append(Job(it["title"].strip(), it["company"].strip(), it["place"].strip(),
-                        INPUT_HOSTS.get(host, "newsletter"), it["url"]))
+                        INPUT_HOSTS.get(host, "newsletter"), it["url"], from_newsletter=True))
     return jobs, dropped
+
+
+def load_input_jobs(path: Path) -> tuple[list[Job], list[str]]:
+    """JSON [{title, company, place, url}] od agenta (hranice důvěry) -> (nabídky, důvody zahozených položek)."""
+    return _jobs_from_items(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def parse_prace_newsletter(html_text: str) -> list[dict]:
+    """Nabídky z HTML newsletteru prace.cz (Brevo): název a odkaz jsou ve STEJNÉM <a data-msys-linkname="agent-jd">, pod ním
+    řádek „místo • firma • úvazek“. Jiné odkazy (odhlášení, kritéria, patička) se nikdy nevezmou, takže se neotevřou."""
+    soup = BeautifulSoup(html_text, "html.parser")
+    out = []
+    for a in soup.select('a[data-msys-linkname="agent-jd"][href]'):
+        row = a.find_parent("div")
+        row = row.find_next_sibling("div") if row else None
+        parts = [p.strip() for p in row.get_text(" ", strip=True).split("•")] if row else []
+        out.append({"title": a.get_text(" ", strip=True), "place": parts[0] if parts else "",
+                    "company": parts[1] if len(parts) > 1 else "", "url": a["href"]})
+    return out
+
+
+def load_newsletter_jobs(path: Path) -> tuple[list[Job], list[str]]:
+    """Soubor s HTML newsletteru prace.cz (nebo JSON z Gmail konektoru s polem htmlBody) -> (nabídky, zahozené).
+    Párování název ↔ odkaz dělá kód, ne agent (agent ho jednou posunul o kartu)."""
+    text = Path(path).read_text(encoding="utf-8")
+    if text.lstrip().startswith("{"):
+        text = json.loads(text).get("htmlBody", "")
+    items = parse_prace_newsletter(text)
+    if not items:
+        return [], ["newsletter: žádná nabídka (změnil se formát e-mailu?)"]
+    return _jobs_from_items(items)
 
 
 def resolve_offer_url(client: httpx.Client, url: str) -> str | None:

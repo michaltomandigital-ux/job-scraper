@@ -969,6 +969,86 @@ def test_resolve_offer_url_reads_only_location(monkeypatch):
     assert len(calls) == 4  # přímý odkaz se nestahuje
 
 
+def test_parse_prace_newsletter_pairs_title_and_link_from_same_anchor():
+    items = core.parse_prace_newsletter(read("prace_newsletter.html"))
+    assert [i["title"] for i in items] == ["Pobočka Alfa Banky Hradec Králové - Privátní Bankéř",
+                                           "Bankéř/ka pro svobodná povolání - Hradec Králové",
+                                           "🔥 Začni kariéru v naší pobočce Gama v Hradci!"]
+    assert items[0] == {"title": "Pobočka Alfa Banky Hradec Králové - Privátní Bankéř", "place": "Hradec Králové",
+                        "company": "Alfa Financial Services, a.s.", "url": "https://r.emailing2.prace.cz/tr/cl/AAA-token"}
+    assert [i["url"][-9:] for i in items] == ["AAA-token", "BBB-token", "CCC-token"]  # každý název má SVŮJ odkaz
+    assert items[2]["place"] == "Hradec Králové - Věkoše" and items[2]["company"] == "Gama.cz s.r.o."
+    # odhlášení, kritéria, „všechny nabídky“ a logo nejsou nabídky: nikdy se nevezmou, tedy ani neotevřou
+    assert not any(k in i["url"] for i in items for k in ("LOGO", "ALL", "EDIT", "STOP", "UNSUB"))
+
+
+def test_load_newsletter_jobs_accepts_html_and_gmail_json(tmp_path):
+    html_text = read("prace_newsletter.html")
+    f_html, f_json, f_empty = tmp_path / "a.html", tmp_path / "m.json", tmp_path / "e.html"
+    f_html.write_text(html_text, encoding="utf-8")
+    f_json.write_text(json.dumps({"id": "x", "htmlBody": html_text, "plaintextBody": "bez nabídek"}), encoding="utf-8")
+    f_empty.write_text("<html><body>nic</body></html>", encoding="utf-8")
+    jobs, dropped = core.load_newsletter_jobs(f_html)
+    assert len(jobs) == 3 and not dropped and all(j.from_newsletter for j in jobs)
+    assert [j.url for j in core.load_newsletter_jobs(f_json)[0]] == [j.url for j in jobs]
+    assert core.load_newsletter_jobs(f_empty) == ([], ["newsletter: žádná nabídka (změnil se formát e-mailu?)"])
+    assert all(j.from_newsletter for j in core.load_input_jobs(_write_input(tmp_path))[0])
+
+
+def _write_input(tmp_path):
+    f = tmp_path / "vstup.json"
+    f.write_text(json.dumps([{"title": "Koordinátor", "company": "MAKRO", "place": "Hradec Králové",
+                              "url": "https://www.jobs.cz/rpd/5/"}]), encoding="utf-8")
+    return f
+
+
+def test_decide_rejects_newsletter_url_pointing_to_another_offer():
+    """Regrese 2026-12-02: URL posunutá o jednu kartu newsletteru (název A s odkazem na B, B s odkazem na C)."""
+    import dataclasses
+    alfa = core.Job("Pobočka Alfa Banky Hradec Králové - Privátní Bankéř", "Alfa Financial Services, a.s.",
+                    "Hradec Králové", "prace.cz", "https://www.prace.cz/nabidka/aaa", from_newsletter=True)
+    beta = core.Job("Bankéř/ka pro svobodná povolání - Hradec Králové", "Beta Bank", "Hradec Králové",
+                    "prace.cz", "https://www.prace.cz/nabidka/bbb", from_newsletter=True)
+    page_alfa = "Pobočka Alfa Banky\nPrivátní bankéř\nHradec Králové\nAlfa Financial Services, a.s."
+    page_beta = "Bankéř/ka pro svobodná povolání\nBeta Bank\nHradec Králové\nPoradenství klientům"
+    page_gama = "Začni kariéru v naší pobočce Gama v Hradci!\nGama.cz s.r.o.\nHradec Králové - Věkoše"
+    for job, wrong in ((alfa, page_beta), (beta, page_gama)):
+        r = core.decide(job, lambda: wrong, None)
+        assert not r.keep and r.reason == "url_nesedi"
+    assert core.decide(alfa, lambda: page_alfa, None).keep and core.decide(beta, lambda: page_beta, None).keep
+    assert "url_nesedi" in core.TRANSIENT_REASONS  # špatná URL nesmí zablokovat skutečnou nabídku ve skip-listu
+    # kontrola jen u newsletteru; když detail nejde stáhnout, rozhoduje se jako dřív (ručně ověřit)
+    assert core.decide(dataclasses.replace(beta, from_newsletter=False), lambda: page_gama, None).keep
+    assert core.decide(beta, lambda: None, None).reason == "detail_neovereno"
+
+
+def test_title_matches_ignores_place_words_and_tolerates_decoration():
+    assert core.title_matches("🔥 Prodavač/ka | Hradec Králové", "Hradec Králové", "Hledáme prodavače... prodavač/ka")
+    assert not core.title_matches("Prodavač/ka | Hradec Králové", "Hradec Králové", "Účetní, Hradec Králové")
+    assert core.title_matches("Ano", "Hradec Králové", "cokoli")  # žádné porovnatelné slovo = shoda
+
+
+def test_cli_newsletter_option_uses_parser(monkeypatch, tmp_path):
+    import scrape
+    f = tmp_path / "n.html"
+    f.write_text(read("prace_newsletter.html"), encoding="utf-8")
+    seen = {}
+
+    def fake_run(kw, dry_run=False, jobs=None):
+        seen["jobs"] = jobs
+        raise RuntimeError("stop")
+    monkeypatch.setattr(core, "run", fake_run)
+    monkeypatch.setattr("sys.argv", ["scrape.py", "--newsletter", str(f), "--vstup", str(_write_input(tmp_path))])
+    with pytest.raises(RuntimeError):
+        scrape.main()
+    assert [j.url[-9:] for j in seen["jobs"]] == ["cz/rpd/5/", "AAA-token", "BBB-token", "CCC-token"]  # --vstup, pak newslettery
+    empty = tmp_path / "e.html"
+    empty.write_text("<html></html>", encoding="utf-8")
+    monkeypatch.setattr(core, "run", lambda *a, **k: pytest.fail("bez nabídek se neběží"))
+    monkeypatch.setattr("sys.argv", ["scrape.py", "--newsletter", str(empty)])
+    assert scrape.main() == 1
+
+
 def test_newsletter_run_skips_portals_and_uses_whitelist(monkeypatch):
     n = _FakeNotion()
     monkeypatch.setenv("NOTION_TOKEN", "t")

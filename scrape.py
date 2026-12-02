@@ -16,6 +16,8 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="nic nezapisovat, jen vypsat")
     ap.add_argument("--notify", action="store_true", help="po dokončení poslat do Telegramu oznámení se shrnutím")
     ap.add_argument("--vstup", metavar="SOUBOR", help="nabídky z newsletteru (JSON [{title, company, place, url}]) místo portálů")
+    ap.add_argument("--newsletter", action="append", metavar="SOUBOR", help="HTML newsletteru prace.cz (nebo JSON z Gmailu "
+                    "s htmlBody); název i odkaz páruje kód. Lze opakovat a kombinovat s --vstup")
     ap.add_argument("--detail", metavar="URL", help="jen vypsat text detailu inzerátu (robots + pauza)")
     ap.add_argument("--obory", nargs="?", const="", metavar="NOVE", help="ladění oborů: zařadí nové reakce ze souboru NOVE "
                     "(JSON, mimo repo) a vypíše změny oborů; s --zapsat je anonymně připíše do reakce.json")
@@ -42,10 +44,18 @@ def main():
         return
 
     jobs = None
-    if args.vstup:
-        jobs, dropped = core.load_input_jobs(args.vstup)
-        for why in dropped:
-            print(f"vstup zahozen {why}")
+    if args.vstup or args.newsletter:
+        jobs = []
+        sources = ([(core.load_input_jobs, args.vstup)] if args.vstup else []) + \
+                  [(core.load_newsletter_jobs, p) for p in args.newsletter or []]
+        for load, path in sources:
+            got, dropped = load(path)
+            jobs += got
+            for why in dropped:
+                print(f"vstup zahozen {why}")
+        if args.newsletter and not jobs:
+            print("VAROVÁNÍ: z newsletteru nevzešla žádná použitelná nabídka")
+            return 1
     try:
         res = core.run(args.keywords, dry_run=args.dry_run, jobs=jobs)
     except (Exception, SystemExit) as e:  # pád běhu se musí ohlásit (dřív se hlásily jen problémy portálů)
