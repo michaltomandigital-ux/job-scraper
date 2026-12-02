@@ -55,6 +55,13 @@ jobs:
 
       - run: pip install -r requirements.txt
 
+      # logs/vyrazene.csv = skip-list vyřazených (detail se nestahuje znovu) a audit důvodů; bez cache by se každý běh ztratil
+      - uses: actions/cache/restore@v4
+        with:
+          path: logs
+          key: logs-${{ github.run_id }}
+          restore-keys: logs-
+
       - name: Scrape
         id: scrape
         env:
@@ -80,6 +87,12 @@ jobs:
           fi
           echo "kind=$kind" >> "$GITHUB_OUTPUT"
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('logs/vyrazene.csv') != ''  # i když běh zčervená (problém portálu)
+        with:
+          path: logs
+          key: logs-${{ github.run_id }}
 
       - name: Oprava parseru hned (healthcheck)
         if: steps.scrape.outputs.kind == 'web' && env.AUTO_FIX == 'true'

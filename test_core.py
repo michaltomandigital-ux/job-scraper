@@ -428,6 +428,15 @@ def _row(id, url, portal="jobs.cz", status="Nový", created="2026-11-01"):
             "created": created, "status": status}
 
 
+def test_archive_failure_does_not_abort_run(monkeypatch):
+    class Flaky(_FakeNotion):
+        def archive(self, i):
+            raise httpx.ConnectError("x")  # výpadek Notionu u duplicity
+    n = Flaky(rows=[_row("old", "u1"), _row("new", "u2", created="2026-11-05")])
+    res = _run(monkeypatch, n, False)
+    assert res["write_errors"] == 1 and res["duplicates_archived"] == 0 and "portals" in res  # běh doběhl
+
+
 def test_same_offer_on_other_portal_is_not_written_again(monkeypatch):
     n = _FakeNotion(rows=[_row("r1", "https://www.jenprace.cz/nabidka/1", portal="jenprace.cz")])
     res = _run(monkeypatch, n, False)  # kandidát je jobs.cz se stejným názvem, firmou, místem -> jeden řádek
@@ -749,12 +758,15 @@ def test_decide_fetches_detail_at_most_once_and_only_when_needed():
     assert calls == [1]
 
 
-def test_unreachable_detail():
+def test_unreachable_detail(tmp_path):
     none = lambda: None
     r = _decide("Vedoucí prodejny", fetch=none, profiles=PROFILES)
     assert r.keep and r.reason == "detail_neovereno" and r.category == CAT["3"]  # shoda v názvu se uloží
-    r = _decide("Referent", fetch=none, profiles=PROFILES)
-    assert not r.keep and r.reason == "detail_nedostupny"  # bez shody v názvu nelze rozhodnout (dočasné)
+    r = _decide("Referent", fetch=none, profiles=_profiles_with_detail_discovery(tmp_path))
+    assert not r.keep and r.reason == "detail_nedostupny"  # se signály: bez shody v názvu nelze rozhodnout (dočasné)
+    # signály vypnuté (profese.json): bez shody v názvu se detail vůbec nestahuje
+    r = _decide("Referent", fetch=lambda: pytest.fail("detail se nemá stahovat"), profiles=PROFILES)
+    assert not r.keep and r.reason == "bez_shody"
     assert _decide("Analytik", fetch=none).keep  # ruční hledání: jako dřív se uloží
 
 
@@ -833,7 +845,9 @@ def test_dry_run_logs_reasons_but_never_skips(monkeypatch):
     assert (core.LOG_DIR / "vyrazene.csv").read_text(encoding="utf-8-sig") == skip_before  # dry-run skip-list nemění
 
 
-def test_transient_detail_failure_is_not_logged(monkeypatch):
+def test_transient_detail_failure_is_not_logged(monkeypatch, tmp_path):
+    detail_profiles = _profiles_with_detail_discovery(tmp_path)  # bez signálů by se detail vůbec nestahoval
+    monkeypatch.setattr(core, "load_profiles", lambda *a: detail_profiles)
     j = [core.Job("Referent klientů", "F", "Pardubice", "jobs.cz", "https://www.jobs.cz/rpd/9/")]
     res = _run_profiles(monkeypatch, j, {"https://www.jobs.cz/rpd/9/": None}, _FakeNotion())
     assert res["excluded"] == {"detail_nedostupny": 1}
