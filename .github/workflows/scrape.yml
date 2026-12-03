@@ -141,7 +141,7 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}  # jediné tajemství v tomto kroku
         run: |
           npm install -g @anthropic-ai/claude-code
-          ask() { claude -p "$1" --allowedTools "Read,Edit,Write,Glob,Grep,Bash(python -m pytest:*)" --max-turns 40; }
+          ask() { claude -p "$1" --allowedTools "Read,Edit,Write,Glob,Grep,Bash(python -m pytest:*)" --max-turns 40 2>&1; }
           ask "$(cat .github/oprava-padu.md)
 
           LOG (konec):
@@ -196,9 +196,22 @@ jobs:
           URL: ${{ steps.pr.outputs.url }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          # důvod, proč oprava nevznikla (z výstupu Claude Code)
+          reason=""
+          if [ ! -f claude_summary.txt ]; then
+            reason="Krok Claude Code se vůbec nespustil (např. selhal npm install), detail v logu běhu."
+          elif grep -q "Claude Code skončil chybou" claude_summary.txt; then
+            if grep -qiE "auth|oauth|token|401|403|expired|login|credential|subscription|usage limit|rate limit" claude_summary.txt; then
+              reason="Claude Code odmítl přihlášení nebo limit: pravděpodobně vypršel CLAUDE_CODE_OAUTH_TOKEN (předplatné Claude). Obnov token v Settings -> Secrets, detail v logu běhu."
+            else
+              reason="Claude Code skončil chybou, detail v logu běhu."
+            fi
+          elif [ "$RESULT" = "none" ] || [ -z "$RESULT" ]; then
+            reason="Claude Code neprovedl žádnou změnu kódu."
+          fi
           case "$RESULT" in
             ok) msg="🛠 Pád scrapingu opraven automaticky (testy prošly, mergnuto), scraping běží znovu: $URL" ;;
-            *) msg="⚠️ Pád scrapingu se nepodařilo opravit automaticky ($RESULT). Další pokus proběhne při příštím běhu: $RUN" ;;
+            *) msg="⚠️ Pád scrapingu se nepodařilo opravit automaticky (${RESULT:-bez výsledku}). Důvod: ${reason:-neznámý, viz log běhu} Scraping nebyl zopakován, nutný ruční zásah: $RUN" ;;
           esac
           curl -s -o /dev/null -w "Telegram HTTP %{http_code}\n" \
             "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \

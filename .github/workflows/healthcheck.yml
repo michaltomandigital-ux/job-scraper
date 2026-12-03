@@ -121,7 +121,7 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}  # jediné tajemství v tomto kroku
         run: |
           npm install -g @anthropic-ai/claude-code
-          ask() { claude -p "$1" --allowedTools "Read,Edit,Write,Glob,Grep,Bash(python -m pytest:*)" --max-turns 40; }
+          ask() { claude -p "$1" --allowedTools "Read,Edit,Write,Glob,Grep,Bash(python -m pytest:*)" --max-turns 40 2>&1; }
           ask "$(cat .github/oprava-portalu.md)
 
           PORTAL: $PORTAL" > claude_summary.txt || echo "Claude Code skončil chybou." >> claude_summary.txt
@@ -203,11 +203,24 @@ jobs:
           MERGED: ${{ steps.pr.outputs.merged }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          # důvod, proč oprava nevznikla (z výstupu Claude Code)
+          reason=""
+          if [ ! -f claude_summary.txt ]; then
+            reason="Krok Claude Code se vůbec nespustil (např. selhal npm install), detail v logu běhu."
+          elif grep -q "Claude Code skončil chybou" claude_summary.txt; then
+            if grep -qiE "auth|oauth|token|401|403|expired|login|credential|subscription|usage limit|rate limit" claude_summary.txt; then
+              reason="Claude Code odmítl přihlášení nebo limit: pravděpodobně vypršel CLAUDE_CODE_OAUTH_TOKEN (předplatné Claude). Obnov token v Settings -> Secrets, detail v logu běhu."
+            else
+              reason="Claude Code skončil chybou, detail v logu běhu."
+            fi
+          elif [ "$RESULT" = "none" ] || [ -z "$RESULT" ]; then
+            reason="Claude Code neprovedl žádnou změnu kódu."
+          fi
           case "$RESULT" in
             ok) [ "$MERGED" = "1" ] && msg="🛠 Parser $PORTAL po změně webu opraven a automaticky mergnut (testy prošly), ostrý scraping spuštěn: $URL" || msg="🛠 Návrh opravy $PORTAL je připravený, testy prošly. Zkontroluj ukázku nabídek v PR a schval merge: $URL" ;;
             tests_failed) msg="⚠️ Návrh opravy $PORTAL nemá prošlé testy, nemerguj. Je nutný ruční zásah: $URL" ;;
             forbidden) msg="⚠️ Návrh opravy $PORTAL měnil nepovolené soubory, zahozen. Nutný ruční zásah: $RUN" ;;
-            *) msg="⚠️ Opravu $PORTAL se nepodařilo navrhnout automaticky. Nutný ruční zásah: $RUN" ;;
+            *) msg="⚠️ Opravu $PORTAL se nepodařilo navrhnout automaticky. Důvod: ${reason:-neznámý, viz log běhu} Nutný ruční zásah: $RUN" ;;
           esac
           curl -s -o /dev/null -w "Telegram HTTP %{http_code}\n" \
             "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
