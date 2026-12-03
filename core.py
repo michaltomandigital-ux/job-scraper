@@ -65,7 +65,7 @@ JOBS_CZ = {
     # od 12/2026 Next.js, hashované třídy -> data-testid / id; starý layout (SearchResultCard) zůstává jako záloha
     "card": "article[id^=advert-], article.SearchResultCard",
     "link": "a[data-testid=advert-link], a.SearchResultCard__titleLink",
-    "status": "footer li, .SearchResultCard__status",
+    "status": "[class*=StatusNote], footer li, .SearchResultCard__status",  # 12/2026: "Méně než 2 týdny" v div.*_StatusNote
     "footer_items": "li.SearchResultCard__footerItem",
     "fields": "li:has(> .accessibility-hidden)",  # <li><span skrytý popisek>Lokalita:</span><span>hodnota</span></li>
 }
@@ -198,6 +198,9 @@ def parse_cz_date(text: str, today: date | None = None) -> date | None:
         return today
     if re.search(r"včera|včerejš", t):
         return today - timedelta(days=1)
+    m = re.search(r"méně\s+než\s+(\d+)\s+(týd|dn|dní)", t)  # jobs.cz od 12/2026: jen hrubé stáří, bereme horní mez
+    if m:
+        return today - timedelta(days=int(m.group(1)) * (7 if m.group(2) == "týd" else 1) - 1)
     m = re.search(r"(\d{1,2})\.\s*([a-zěščřžýáíéúůťďňó]+)", t)
     if m and m.group(2) in CZ_MONTHS:
         try:
