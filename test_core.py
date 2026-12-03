@@ -58,6 +58,18 @@ NEW_JOBS_CZ_HTML = """
 """
 
 
+def test_jobs_cz_parser_current_page():
+    jobs = core.parse_jobs_cz(read("jobs_cz_aktualni.html"), today=date(2026, 12, 3))
+    assert len(jobs) == 2
+    j = jobs[0]
+    assert j.title == "Specialista/ka obchodní a provozní administrativy"
+    assert j.company == "ABCtech s.r.o." and j.place == "Hradec Králové-Piletice"
+    assert j.url == "https://www.jobs.cz/nabidka/c86070b3-02d5-4037-8627-974c1f516eb8/"
+    assert j.posted == date(2026, 11, 20)  # "Méně než 2 týdny" -> horní mez
+    assert jobs[1].company == "Smarty CZ a.s."
+    assert core.quality(jobs)[0] == "ok"
+
+
 def test_jobs_cz_parser():
     jobs = core.parse_jobs_cz(NEW_JOBS_CZ_HTML, today=date(2026, 12, 1))
     assert len(jobs) == 1
