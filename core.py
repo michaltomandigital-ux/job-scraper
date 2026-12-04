@@ -515,26 +515,14 @@ def blacklist_navrhy(neg: list[str], pos: list[str], blacklist: list[str], learn
             "odebrat": [v for v in learned if any(v in t for t in pos)]}
 
 
-def apply_blacklist(navrhy: dict, path: Path = BLACKLIST_FILE) -> bool:
-    """Přepíše jen naučenou sekci blacklist.txt (pod BL_LEARNED_HEADER). True = změna."""
-    text = Path(path).read_text(encoding="utf-8").rstrip("\n")
-    manual, _, learned_part = text.partition(BL_LEARNED_HEADER)
-    learned = [w.strip() for w in learned_part.splitlines() if w.strip() and not w.startswith("#")]
-    new = sorted((set(learned) - set(navrhy.get("odebrat", []))) | {p["vyraz"] for p in navrhy.get("pridat", [])})
-    if new == sorted(learned):
-        return False
-    body = manual.rstrip("\n") + ("\n\n" + BL_LEARNED_HEADER + "\n" + "\n".join(new) if new else "")
-    Path(path).write_text(body + "\n", encoding="utf-8")
-    return True
-
-
 def learned_blacklist(path: Path = BLACKLIST_FILE) -> list[str]:
     _, _, part = Path(path).read_text(encoding="utf-8").partition(BL_LEARNED_HEADER)
     return [w.strip() for w in part.splitlines() if w.strip() and not w.startswith("#")]
 
 
-def learn_blacklist(nove_path: str | None, zapsat: bool) -> dict:
-    """Učení blacklistu z Notionu (stav Vyřazeno vs. chtěné stavy). `nove_path` = JSON [{"nazev"}] chtěných názvů
+def learn_blacklist(nove_path: str | None) -> dict:
+    """NÁVRHY do blacklistu z Notionu (stav Vyřazeno vs. chtěné stavy); nic nezapisuje, blacklist.txt se mění
+    jen ručně po potvrzení uživatele (zadání 2026-11-24, znovu 2026-12-04). `nove_path` = JSON [{"nazev"}] chtěných názvů
     z Gmailu (reakce, mimo repo): výraz, který se v nich objeví, se nepřidá a naučený se odebere."""
     load_dotenv()
     token, db_id = os.getenv("NOTION_TOKEN"), os.getenv("NOTION_DATABASE_ID")
@@ -558,7 +546,6 @@ def learn_blacklist(nove_path: str | None, zapsat: bool) -> dict:
     navrhy["rozpor_s_oborem"] = [p for p in navrhy["pridat"] if classify(p["vyraz"], None, profiles)]
     navrhy["pridat"] = [p for p in navrhy["pridat"] if p not in navrhy["rozpor_s_oborem"]]
     navrhy["vyrazenych_k_uceni"], navrhy["chtenych"] = len(neg), len(pos)
-    navrhy["zapsano"] = zapsat and apply_blacklist(navrhy)
     return navrhy
 
 
