@@ -2,7 +2,24 @@
 
 Minimální Python scraper pracovních nabídek. Cíl je JEDNODUCHOST: žádné zbytečné vrstvy, žádný registr pluginů, žádný konfigurační framework. Jediná konfigurace jsou dva datové soubory (`profese.json`, `blacklist.txt`), stav na disku je `logs/` (audit a skip-list vyřazených), zámek `.run.lock` a anonymní historie reakcí `reakce.json` (jen datum, typ, obor; repo je VEŘEJNÉ, firmy, pozice ani URL reakcí do něj nikdy nepatří). Nepřidávej funkce, které uživatel nezadal.
 
-Stav, historie běhů, evidence změn slovníku a technické detaily portálů jsou v `DENIK.md` (tady je jen zadání a pravidla).
+Stav, historie běhů, evidence změn slovníku a technické detaily portálů jsou v `DENIK.md` (historie, ne pravidla). Co platí, říká sekce Rozhodnutí uživatele níže.
+
+## Rozhodnutí uživatele (JEDINÝ zdroj pravdy o chování)
+Platí pro všechny, kdo na projektu pracují: chat v claude.ai, Claude Code CLI na PC, plánovanou úlohu (`ULOHA.md`) i automatické opravy v GitHub Actions.
+- Na začátku práce `git pull` (v Claude Code CLI to dělá hook v `.claude/settings.json` sám), aby platil aktuální seznam.
+- Změna chování (co scraper, úloha nebo workflow dělá; ne oprava chyby) = ve STEJNÉM commitu/PR přidej řádek sem: datum, rozhodnutí, co ruší. Bez řádku se chování nemění. Řádek přidej jen na výslovné rozhodnutí uživatele; zrušené rozhodnutí smaž (historie je v `DENIK.md` a gitu).
+- Rozpor s čímkoli jiným (`DENIK.md`, `ULOHA.md`, zbytek tohoto souboru, paměť v claude.ai, starší konverzace) → platí tento seznam. Rozpor oprav ve stejném PR, a když nejde poznat, co uživatel chce, zeptej se.
+- Plánovaná úloha ani automatické opravy tuto sekci ani `CLAUDE.md` nikdy nemění (Actions to hlídají seznamem povolených souborů); hlavní zákazy hlídá `test_decisions_guard`.
+
+| Od | Rozhodnutí |
+|---|---|
+| 2026-11 | Scraping portálů jen jobs.cz a jenprace.cz, v GitHub Actions Po, St, Pá (`scrape.yml`). prace.cz se neprohledává (zakazuje scraping), jen jeho newslettery. |
+| 2026-11-24 | O nabídce rozhoduje jen `decide()` podle `profese.json`; hledání podle detailu (`signaly`) vypnuto; řidičák „výhodou“ projde; okolí i Holice, Býšť. |
+| 2026-11-24, 2026-12-04 | Blacklist jen ručně na pokyn nebo po potvrzení. Automatika smí jen posílat návrhy do Telegramu, nikdy nezapisuje (ruší naučenou sekci z 2026-12-01). |
+| 2026-12-01 | Plánovaná úloha sama přidává a vypíná obory podle reakcí v Gmailu (pravidla v části Pravidla pro Claude). |
+| 2026-12-02 | Obory 1 (zákaznická podpora) a 2 (back office) se automaticky nevypínají nikdy. „Marketing a e-commerce“ zatím zůstává, posoudí se podle četnosti reakcí. |
+| 2026-12-01, 2026-12-04 | Selhání portálu nebo pád = zpráva do Telegramu. Opravu navrhne Claude Code automaticky, ale VŽDY jen jako PR ke schválení, nikdy automatický merge (ruší automatický merge z 2026-12-01). Zpráva říká, co se stalo, co se změnilo, a má odkaz na PR. |
+| 2026-12-04 | Jediný zdroj pravdy o chování je tato sekce; obě strany (chat i CLI) ji čtou a zapisují. |
 
 ## Tvrdá pravidla (nikdy neporušit)
 - Skript JEN hledá, parsuje a ukládá. NIKDY neodesílá reakce na inzeráty, nekontaktuje zaměstnavatele, nevyplňuje formuláře.
@@ -16,7 +33,7 @@ Stav, historie běhů, evidence změn slovníku a technické detaily portálů j
 - Nula výsledků při HTTP 200 na všech portálových dotazech = `layout_changed` (upozornit). Jedna chyba portálu nesmí shodit ostatní.
 
 ## Zadání (co scraper dělá)
-- Portály: jobs.cz, jenprace.cz (scraping v GitHub Actions, obden). Navíc nabídky z newsletterů v Gmailu (jenprace.cz, jenfirmy.cz, prace.cz, jobs.cz): plánovaná úloha v claude.ai podle `ULOHA.md` je sepíše do JSON (prace.cz: HTML e-mailu párovaný kódem, `--newsletter`; u newsletterových nabídek `decide()` navíc ověří, že detail odpovídá názvu) a `py scrape.py --vstup soubor.json` je pošle stejnou cestou (`decide`, deduplikace, Notion) jako scraping; portály se přitom neprohledávají. Lokality (`CITIES`, `PLACE_WORDS`): Hradec Králové, Pardubice, Rychnov nad Kněžnou, Kostelec nad Orlicí a obce kolem nich (od 24. 11. i Holice, Býšť). Výjimka: v NÁZVU „home office / práce z domova / remote“ projde místo jen na úrovni kraje nebo celé ČR (`HOME_OFFICE_RE`, `REGION_PLACE_RE`). Rozšíření okolí jen na zadání.
+- Portály: jobs.cz, jenprace.cz (scraping v GitHub Actions Po, St, Pá). Navíc nabídky z newsletterů v Gmailu (jenprace.cz, jenfirmy.cz, prace.cz, jobs.cz): plánovaná úloha v claude.ai podle `ULOHA.md` je sepíše do JSON (prace.cz: HTML e-mailu párovaný kódem, `--newsletter`; u newsletterových nabídek `decide()` navíc ověří, že detail odpovídá názvu) a `py scrape.py --vstup soubor.json` je pošle stejnou cestou (`decide`, deduplikace, Notion) jako scraping; portály se přitom neprohledávají. Lokality (`CITIES`, `PLACE_WORDS`): Hradec Králové, Pardubice, Rychnov nad Kněžnou, Kostelec nad Orlicí a obce kolem nich (od 24. 11. i Holice, Býšť). Výjimka: v NÁZVU „home office / práce z domova / remote“ projde místo jen na úrovni kraje nebo celé ČR (`HOME_OFFICE_RE`, `REGION_PLACE_RE`). Rozšíření okolí jen na zadání.
 - Obory a profese: `profese.json`, 6 kategorií, pořadí = priorita (1 zákaznická podpora, 2 back office, 3 retail management, 4 prodej, 5 ostatní – sklad, montáž, 6 práce s AI). Každá má `search` (dotazy na portály), `title` (shoda v názvu), `signaly` (shoda v detailu u pozic bez shody v názvu; stačí `MIN_SIGNALS` různých; od 24. 11. VYPNUTO, seznamy leží v `signaly_vypnuto`, zapnutí = přejmenovat zpět na `signaly`, důvod viz DENIK.md) a volitelná `pravidla` (vyřadit pozici s daným názvem, když detail obsahuje výraz: fakturant při účetních pojmech, prodej a call centrum při provizi/IČO/odchozích hovorech). Změna oborů = úprava tohoto souboru, ne kódu.
 - `py scrape.py` bez slov hledá podle `profese.json` (whitelist). Se zadanými slovy (`/hledej`, MCP) hledá jen je a whitelist se neuplatní; blacklist, lokalita a tvrdá pravidla platí vždy.
 - Blacklist: `blacklist.txt`, výrazy v NÁZVU, vyřadí vždy a nic ho nepřebije (kuchař, recepční, řidič, finanční poradce, f2f…). Mění se JEN ručně na pokyn nebo po potvrzení uživatele (viz Pravidla pro Claude), nikdy automaticky (zadání 2026-11-24, znovu 2026-12-04). Plánovaná úloha (`core.learn_blacklist`, `--blacklist`) jen počítá NÁVRHY z Notionu: fráze se stavem „Vyřazeno“ (>= `BL_MIN_PHRASE`, slovo >= `BL_MIN_WORD`), které se nikdy neobjevily v chtěné nabídce, a pošle je do Telegramu ke schválení. Tvrdá pravidla se automaticky nemění nikdy.
