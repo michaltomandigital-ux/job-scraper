@@ -67,6 +67,8 @@ def test_jobs_cz_parser_current_page():
     assert j.url == "https://www.jobs.cz/nabidka/c86070b3-02d5-4037-8627-974c1f516eb8/"
     assert j.posted == date(2026, 11, 20)  # "Méně než 2 týdny" -> horní mez
     assert jobs[1].company == "Smarty CZ a.s."
+    assert jobs[1].posted == date(2026, 11, 4)  # "Méně než měsíc" = 15-29 dní: mimo MAX_POSTED_DAYS, dřív None = prošlo
+    assert core.parse_cz_date("Více než měsíc", date(2026, 12, 3)) < date(2026, 11, 19)
     assert core.quality(jobs)[0] == "ok"
 
 
