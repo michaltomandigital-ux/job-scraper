@@ -190,6 +190,9 @@ def slugify(city: str) -> str:
     return re.sub(r"\s+", "-", s.strip().lower())
 
 
+_AGE_UNIT_DAYS = {"min": 0, "hod": 0, "den": 1, "dn": 1, "dní": 1, "týd": 7, "měsíc": 30}
+
+
 def parse_cz_date(text: str, today: date | None = None) -> date | None:
     """'Přidáno dnes' / 'Přidáno včera' / '22. října' -> date, jinak None."""
     today = today or date.today()
@@ -198,10 +201,16 @@ def parse_cz_date(text: str, today: date | None = None) -> date | None:
         return today
     if re.search(r"včera|včerejš", t):
         return today - timedelta(days=1)
-    m = re.search(r"(méně|více)\s+než\s+(\d+)?\s*(týd|dn|dní|měsíc)", t)  # jobs.cz od 12/2026: jen hrubé stáří
+    unit = r"(min|hod|den|dn|dní|týd|měsíc)"
+    m = re.search(r"(méně|více)\s+než\s+(\d+)?\s*" + unit, t)  # jobs.cz od 12/2026: jen hrubé stáří
     if m:
-        days = int(m.group(2) or 1) * {"týd": 7, "měsíc": 30}.get(m.group(3), 1)
-        return today - timedelta(days=days - 1 if m.group(1) == "méně" else days + 1)  # méně = horní mez, více = starší
+        days = int(m.group(2) or 1) * _AGE_UNIT_DAYS.get(m.group(3), 1)
+        if m.group(1) == "méně":  # horní mez; "méně než hodinu / 24 hodin / den" = dnes
+            return today - timedelta(days=max(days - 1, 0))
+        return today - timedelta(days=days + 1)  # více = starší
+    m = re.search(r"před\s+(\d+)?\s*" + unit, t)  # "Přidáno před 3 hodinami / 2 dny"
+    if m:
+        return today - timedelta(days=int(m.group(1) or 1) * _AGE_UNIT_DAYS.get(m.group(2), 1))
     m = re.search(r"(\d{1,2})\.\s*([a-zěščřžýáíéúůťďňó]+)", t)
     if m and m.group(2) in CZ_MONTHS:
         try:
@@ -687,14 +696,16 @@ def parse_jobs_cz(html: str, today: date | None = None) -> list[Job]:
             spans = li.find_all("span", recursive=False)
             if len(spans) > 1:
                 fields[spans[0].get_text(strip=True).rstrip(":")] = spans[1].get_text(" ", strip=True)
-        st = card.select_one(JOBS_CZ["status"])
+        # první štítek, ze kterého jde datum: karta může mít i "Odpověď do 2 týdnů", hodnocení firmy apod.
+        posted = next((d for e in card.select(JOBS_CZ["status"])
+                       if (d := parse_cz_date(e.get_text(" ", strip=True), today))), None)
         jobs.append(Job(
             title=a.get_text(strip=True),
             company=fields.get("Název firmy") or (items[0] if items else ""),
             place=fields.get("Lokalita") or (items[1] if len(items) > 1 else ""),
             portal=JOBS_CZ["name"],
             url=url,
-            posted=parse_cz_date(st.get_text(" ", strip=True), today) if st else None,
+            posted=posted,
         ))
     return jobs
 
