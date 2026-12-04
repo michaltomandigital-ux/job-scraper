@@ -213,6 +213,12 @@ jobs:
             ok) msg="🛠 Návrh opravy pádu scrapingu čeká na schválení (testy prošly). Zkontroluj PR a mergni ručně, po merge se scraping spustí znovu: $URL" ;;
             *) msg="⚠️ Pád scrapingu se nepodařilo opravit automaticky (${RESULT:-bez výsledku}). Důvod: ${reason:-neznámý, viz log běhu} Scraping nebyl zopakován, nutný ruční zásah: $RUN" ;;
           esac
+          # co Claude Code změnil: první neprázdný řádek shrnutí (jen když vznikl PR)
+          if [ -n "$URL" ] && [ -f claude_summary.txt ]; then
+            what=$(grep -v '^[[:space:]]*#' claude_summary.txt | grep -m1 -v '^[[:space:]]*$' | sed 's/^[#*> -]*//' | cut -c1-300)
+            [ -n "$what" ] && msg="$msg
+Co se změnilo: $what"
+          fi
           curl -s -o /dev/null -w "Telegram HTTP %{http_code}\n" \
             "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
             --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" --data-urlencode "text=${msg}" \

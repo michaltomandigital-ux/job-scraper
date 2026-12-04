@@ -219,6 +219,12 @@ jobs:
             forbidden) msg="⚠️ Návrh opravy $PORTAL měnil nepovolené soubory, zahozen. Nutný ruční zásah: $RUN" ;;
             *) msg="⚠️ Opravu $PORTAL se nepodařilo navrhnout automaticky. Důvod: ${reason:-neznámý, viz log běhu} Nutný ruční zásah: $RUN" ;;
           esac
+          # co Claude Code změnil: první neprázdný řádek shrnutí (jen když vznikl PR)
+          if [ -n "$URL" ] && [ -f claude_summary.txt ]; then
+            what=$(grep -v '^[[:space:]]*#' claude_summary.txt | grep -m1 -v '^[[:space:]]*$' | sed 's/^[#*> -]*//' | cut -c1-300)
+            [ -n "$what" ] && msg="$msg
+Co se změnilo: $what"
+          fi
           curl -s -o /dev/null -w "Telegram HTTP %{http_code}\n" \
             "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
             --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" --data-urlencode "text=${msg}" \
