@@ -82,6 +82,24 @@ def test_jobs_cz_parser():
     assert j.posted == date(2026, 11, 30)
 
 
+def test_jobs_cz_parser_skips_non_date_labels():
+    # karta může mít před štítkem stáří i "Odpověď do 2 týdnů" (degraded 4. 12.: datum jen u 33 % karet)
+    html = NEW_JOBS_CZ_HTML.replace("<footer><ul>\n<li>Přidáno včera</li>",
+                                    '<div class="x_StatusNote">Odpověď do 2\xa0týdnů</div><footer><ul>\n<li>Přidáno včera</li>')
+    assert core.parse_jobs_cz(html, today=date(2026, 12, 4))[0].posted == date(2026, 12, 3)
+
+
+def test_parse_cz_date_rough_age():
+    t = date(2026, 12, 4)
+    assert core.parse_cz_date("Méně než den", t) == t
+    assert core.parse_cz_date("Méně než 24\xa0hodin", t) == t
+    assert core.parse_cz_date("Přidáno před 3 hodinami", t) == t
+    assert core.parse_cz_date("Přidáno před 2 dny", t) == date(2026, 12, 2)
+    assert core.parse_cz_date("Méně než týden", t) == date(2026, 11, 28)
+    for no_date in ("Končí za 3 dny", "Příležitost dne", "Odpověď do 2 týdnů"):
+        assert core.parse_cz_date(no_date, t) is None
+
+
 def test_jenprace_parser_skips_recommended_offers():
     jobs = core.parse_jenprace_cz(read("jenprace_list.html"), today=date(2026, 11, 4))
     assert len(jobs) == 1  # stránka má 99 článků, ale jen 1 je skutečná shoda
