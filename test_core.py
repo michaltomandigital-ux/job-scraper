@@ -1420,16 +1420,6 @@ def test_blacklist_navrhy_phrases_guarded_by_wanted_titles():
     assert core.blacklist_navrhy([], ["obchodní zástupce pro nás"], [], ["obchodní zástup", "recepč"])["odebrat"] == ["obchodní zástup"]
 
 
-def test_apply_blacklist_touches_only_learned_section(tmp_path):
-    f = tmp_path / "blacklist.txt"
-    f.write_text("# ruční\nřidič\nkuchař\n", encoding="utf-8")
-    assert core.apply_blacklist({"pridat": [{"vyraz": "obchodní zástup", "pocet": 6}]}, f)
-    assert core.load_blacklist(f) == ["řidič", "kuchař", "obchodní zástup"] and core.learned_blacklist(f) == ["obchodní zástup"]
-    assert not core.apply_blacklist({"pridat": [{"vyraz": "obchodní zástup", "pocet": 6}]}, f)  # beze změny
-    assert core.apply_blacklist({"odebrat": ["obchodní zástup", "řidič"]}, f)  # ruční položka se neodebere
-    assert core.load_blacklist(f) == ["řidič", "kuchař"] and core.BL_LEARNED_HEADER not in f.read_text(encoding="utf-8")
-
-
 def test_learned_blacklist_blocks_and_hard_rules_stay():
     assert not _decide("Obchodní zástupce pro výrobní firmu", profiles=PROFILES).keep  # kat. 4 ho už nepouští
     assert _decide("Osobní bankéř senior", profiles=PROFILES).keep
@@ -1454,7 +1444,7 @@ def test_learn_blacklist_skips_terms_that_are_categories(monkeypatch, tmp_path):
     monkeypatch.setattr(core, "BLACKLIST_FILE", bl)
     monkeypatch.setattr(core, "load_blacklist", lambda path=bl: _load_bl(path))
     monkeypatch.setattr(core, "learned_blacklist", lambda path=bl: _learned(path))
-    z = core.learn_blacklist(None, zapsat=False)
+    z = core.learn_blacklist(None)
     assert any(p["vyraz"] == "asistent prodeje" for p in z["rozpor_s_oborem"])  # kat. 2: blacklist ho nesmí zabít
     assert any(p["vyraz"] == "přes agenturu" for p in z["pridat"])  # upřesnění, které obor neurčuje, se naučí
 

@@ -1,6 +1,6 @@
 """CLI: py scrape.py [--dry-run] [--notify]  (podle profese.json)  nebo  py scrape.py "python" "analytik" [--dry-run] [--notify]
 
-Plánovaná úloha (ULOHA.md): --vstup vstup.json (nabídky z newsletteru), --detail URL, --obory [NOVE] [--zapsat], --blacklist [NOVE] [--zapsat], --zprava TEXT."""
+Plánovaná úloha (ULOHA.md): --vstup vstup.json (nabídky z newsletteru), --detail URL, --obory [NOVE] [--zapsat], --blacklist [NOVE], --zprava TEXT."""
 import argparse
 import html
 import json
@@ -23,7 +23,7 @@ def main():
                     "(JSON, mimo repo) a vypíše změny oborů; s --zapsat je anonymně připíše do reakce.json")
     ap.add_argument("--zapsat", action="store_true", help="s --obory: zapsat reakce a vypnout/zapnout obory v profese.json")
     ap.add_argument("--blacklist", nargs="?", const="", metavar="NOVE", help="učení blacklistu z Notionu (stav Vyřazeno); "
-                    "NOVE = reakce z Gmailu (pojistka); s --zapsat upraví naučenou sekci blacklist.txt")
+                    "NOVE = reakce z Gmailu (pojistka); jen návrhy, blacklist.txt se mění ručně po potvrzení")
     ap.add_argument("--zprava", metavar="TEXT", help="jen poslat zprávu do Telegramu")
     args = ap.parse_args()
 
@@ -32,7 +32,9 @@ def main():
             print(core.fetch_detail_text(c, core.Job("", "", "", "", args.detail), {}) or "(detail nedostupný)")
         return
     if args.blacklist is not None:
-        print(json.dumps(core.learn_blacklist(args.blacklist or None, args.zapsat), ensure_ascii=False, indent=1))
+        if args.zapsat:
+            raise SystemExit("--blacklist nic nezapisuje: návrhy přidá do blacklist.txt ručně Claude po potvrzení uživatele")
+        print(json.dumps(core.learn_blacklist(args.blacklist or None), ensure_ascii=False, indent=1))
         return
     if args.obory is not None:
         print(json.dumps(core.learn(args.obory or None, args.zapsat), ensure_ascii=False, indent=1))

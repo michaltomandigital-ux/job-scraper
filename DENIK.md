@@ -11,6 +11,8 @@ Zadání a pravidla jsou v `CLAUDE.md`. Tady je historie a to, co se ověřilo n
 - Starší řádky v Notionu zůstávají (např. s „řidičský průkaz výhodou“).
 
 ## Evidence změn blacklistu
+- Návrhy blacklistu (nepotvrzeno): zatím žádné.
+- 2026-12-04: automatický zápis naučené sekce zrušen (uživatel ho zakázal už 24. 11., změna z 1. 12. šla proti tomu; do `blacklist.txt` se nic naučeného nezapsalo). Úloha jen počítá návrhy a posílá je do Telegramu ke schválení; `--blacklist --zapsat` skončí chybou, `core.apply_blacklist` odstraněno.
 - 2026-11-25: `blacklist.txt` +stavbyvedouc, tech lead, disponent, dokumentarist (šum z dry-runu v GitHub Actions, např. „Stavbyvedoucí senior“, „Tech Lead Product Security“, „Disponent MKD“, „Dokumentarista IPS“; na pokyn uživatele). `nákupč` NEPŘIDÁNO: koliduje s „asistent nákupčího“ v `profese.json`.
 
 ## Newslettery (od 2026-12-01)
