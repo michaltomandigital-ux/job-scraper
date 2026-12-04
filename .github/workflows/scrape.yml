@@ -4,7 +4,7 @@ on:
   schedule:
     # UTC: po, st, pá v 6:17 českého času v zimě, 7:17 v létě
     - cron: "17 5 * * 1,3,5"
-  # po ručním merge opravy parseru z healthcheck.yml doběhne ostrý běh (okno MAX_POSTED_DAYS = 14 dní)
+  # po ručním merge opravy parseru z healthcheck.yml doběhne ostrý běh (okno MAX_POSTED_DAYS = 14 dní); po automatickém merge ho spustí healthcheck.yml sám
   pull_request:
     types: [closed]
     branches: [main]
