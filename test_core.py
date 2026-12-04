@@ -122,6 +122,17 @@ def test_decisions_guard(monkeypatch):
     assert not hasattr(core, "apply_blacklist")
 
 
+def test_jobs_cz_company_subdomain_and_place_dash_dedupe():
+    # 4. 12.: stejné inzeráty přišly jako t-mobile.jobs.cz/pd/<id>?… a s místem bez mezer -> duplicity v Notionu
+    assert core.canonical_url("https://t-mobile.jobs.cz/pd/2001566923?originJobAdUuid=x&rps=2233") \
+        == core.canonical_url("https://www.jobs.cz/rpd/2001566923/") == "https://www.jobs.cz/rpd/2001566923/"
+    assert core.canonical_url("https://www.jenprace.cz/nabidka/abc/x/") == "https://www.jenprace.cz/nabidka/abc/x/"
+    assert core._key("Senior specialista", "T-Mobile Czech Republic a.s.", "Hradec Králové-Věkoše") \
+        == core._key("Senior specialista", "T-Mobile Czech Republic a.s.", "Hradec Králové – Věkoše")
+    html = NEW_JOBS_CZ_HTML.replace('https://www.jobs.cz/rpd/123456/?rps=1', 'https://t-mobile.jobs.cz/pd/123456?originJobAdUuid=x&amp;rps=2233', 1)
+    assert core.parse_jobs_cz(html, today=date(2026, 12, 4))[0].url == "https://www.jobs.cz/rpd/123456/"
+
+
 def test_jenprace_parser_skips_recommended_offers():
     jobs = core.parse_jenprace_cz(read("jenprace_list.html"), today=date(2026, 11, 4))
     assert len(jobs) == 1  # stránka má 99 článků, ale jen 1 je skutečná shoda
