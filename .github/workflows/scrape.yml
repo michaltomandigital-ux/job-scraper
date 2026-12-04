@@ -4,7 +4,7 @@ on:
   schedule:
     # UTC: po, st, pá v 6:17 českého času v zimě, 7:17 v létě
     - cron: "17 5 * * 1,3,5"
-  # po ručním merge opravy parseru z healthcheck.yml doběhne ostrý běh (okno MAX_POSTED_DAYS = 14 dní); po automatickém merge ho spustí healthcheck.yml sám
+  # po ručním merge opravy parseru z healthcheck.yml doběhne ostrý běh (okno MAX_POSTED_DAYS = 14 dní); automatický merge se nedělá (opravy jen jako PR ke schválení)
   pull_request:
     types: [closed]
     branches: [main]
@@ -166,7 +166,7 @@ jobs:
           python -m pytest -q > pytest.txt 2>&1 && echo "result=ok" >> "$GITHUB_OUTPUT" || echo "result=tests_failed" >> "$GITHUB_OUTPUT"
           tail -3 pytest.txt
 
-      - name: Merge a nový běh
+      - name: PR ke schválení
         id: pr
         if: steps.verify.outputs.result == 'ok'
         env:
@@ -179,12 +179,12 @@ jobs:
           git add core.py scrape.py test_core.py tests DENIK.md
           git commit -m "hotfix: pád scrapingu (návrh Claude Code, testy prošly)"
           git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$branch"
-          { echo "Automatická oprava pádu ostrého scrapingu, testy prošly. Mergnuto automaticky."; echo
+          gh label create oprava-portalu --color D93F0B --description "Návrh opravy ke schválení" --force
+          { echo "Automatický návrh opravy pádu ostrého scrapingu, testy prošly. **Ke schválení, nemergováno.** Po ručním merge se spustí ostrý scraping."; echo
             echo "### Shrnutí od Claude Code"; cat claude_summary.txt; echo
             echo "### Testy"; echo '```'; tail -5 pytest.txt; echo '```'; } > body.md
-          url=$(gh pr create --base main --head "$branch" --title "hotfix: pád scrapingu" --body-file body.md)
-          gh pr merge "$url" --squash --delete-branch
-          gh workflow run scrape.yml --repo "$GITHUB_REPOSITORY" -f dry_run=false -f po_oprave=true
+          # nikdy automatický merge (zadání uživatele 2026-12-04); štítek oprava-portalu = po ručním merge ostrý běh
+          url=$(gh pr create --base main --head "$branch" --label oprava-portalu --title "hotfix: pád scrapingu (ke schválení)" --body-file body.md)
           echo "url=$url" >> "$GITHUB_OUTPUT"
 
       - name: Telegram
@@ -210,9 +210,15 @@ jobs:
             reason="Claude Code neprovedl žádnou změnu kódu."
           fi
           case "$RESULT" in
-            ok) msg="🛠 Pád scrapingu opraven automaticky (testy prošly, mergnuto), scraping běží znovu: $URL" ;;
+            ok) msg="🛠 Návrh opravy pádu scrapingu čeká na schválení (testy prošly). Zkontroluj PR a mergni ručně, po merge se scraping spustí znovu: $URL" ;;
             *) msg="⚠️ Pád scrapingu se nepodařilo opravit automaticky (${RESULT:-bez výsledku}). Důvod: ${reason:-neznámý, viz log běhu} Scraping nebyl zopakován, nutný ruční zásah: $RUN" ;;
           esac
+          # co Claude Code změnil: první neprázdný řádek shrnutí (jen když vznikl PR)
+          if [ -n "$URL" ] && [ -f claude_summary.txt ]; then
+            what=$(grep -v '^[[:space:]]*#' claude_summary.txt | grep -m1 -v '^[[:space:]]*$' | sed 's/^[#*> -]*//' | cut -c1-300)
+            [ -n "$what" ] && msg="$msg
+Co se změnilo: $what"
+          fi
           curl -s -o /dev/null -w "Telegram HTTP %{http_code}\n" \
             "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
             --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" --data-urlencode "text=${msg}" \

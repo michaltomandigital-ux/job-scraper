@@ -86,7 +86,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      actions: write  # po automatickém merge spustí scrape.yml (merge přes GITHUB_TOKEN workflow sám nespustí)
       issues: write  # štítek oprava-portalu
     strategy:
       fail-fast: false
@@ -187,11 +186,8 @@ jobs:
           url=$(gh pr create $draft --base main --head "$branch" --label oprava-portalu \
                   --title "Oprava parseru $PORTAL (ke schválení)" --body-file body.md)
           echo "url=$url" >> "$GITHUB_OUTPUT"
-          # automatická oprava: testy prošly a nový parser přečte aktuální stránku včetně firmy, místa a data
-          if [ "$RESULT" = "ok" ] && [ "$(cat sample_ok 2>/dev/null)" = "1" ]; then
-            gh pr merge "$url" --squash --delete-branch && gh workflow run scrape.yml -f dry_run=false -f po_oprave=true \
-              && echo "merged=1" >> "$GITHUB_OUTPUT"
-          fi
+          # nikdy automatický merge (zadání uživatele 2026-12-04): jen PR ke schválení, po ručním merge spustí scrape.yml ostrý běh
+          [ "$(cat sample_ok 2>/dev/null)" = "1" ] && echo "sample_ok=1" >> "$GITHUB_OUTPUT" || true
 
       - name: Telegram
         if: always()
@@ -200,7 +196,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           RESULT: ${{ steps.verify.outputs.result }}
           URL: ${{ steps.pr.outputs.url }}
-          MERGED: ${{ steps.pr.outputs.merged }}
+          SAMPLE_OK: ${{ steps.pr.outputs.sample_ok }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           # důvod, proč oprava nevznikla (z výstupu Claude Code)
@@ -217,11 +213,18 @@ jobs:
             reason="Claude Code neprovedl žádnou změnu kódu."
           fi
           case "$RESULT" in
-            ok) [ "$MERGED" = "1" ] && msg="🛠 Parser $PORTAL po změně webu opraven a automaticky mergnut (testy prošly), ostrý scraping spuštěn: $URL" || msg="🛠 Návrh opravy $PORTAL je připravený, testy prošly. Zkontroluj ukázku nabídek v PR a schval merge: $URL" ;;
+            ok) [ "$SAMPLE_OK" = "1" ] && q="nový parser přečte aktuální stránku (firma, místo, datum)" || q="POZOR: aktuální stránku nový parser nečte celou, viz ukázka"
+                msg="🛠 Návrh opravy $PORTAL čeká na schválení. Testy prošly, $q. Zkontroluj ukázku nabídek v PR a mergni ručně (po merge se spustí ostrý scraping): $URL" ;;
             tests_failed) msg="⚠️ Návrh opravy $PORTAL nemá prošlé testy, nemerguj. Je nutný ruční zásah: $URL" ;;
             forbidden) msg="⚠️ Návrh opravy $PORTAL měnil nepovolené soubory, zahozen. Nutný ruční zásah: $RUN" ;;
             *) msg="⚠️ Opravu $PORTAL se nepodařilo navrhnout automaticky. Důvod: ${reason:-neznámý, viz log běhu} Nutný ruční zásah: $RUN" ;;
           esac
+          # co Claude Code změnil: první neprázdný řádek shrnutí (jen když vznikl PR)
+          if [ -n "$URL" ] && [ -f claude_summary.txt ]; then
+            what=$(grep -v '^[[:space:]]*#' claude_summary.txt | grep -m1 -v '^[[:space:]]*$' | sed 's/^[#*> -]*//' | cut -c1-300)
+            [ -n "$what" ] && msg="$msg
+Co se změnilo: $what"
+          fi
           curl -s -o /dev/null -w "Telegram HTTP %{http_code}\n" \
             "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
             --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" --data-urlencode "text=${msg}" \
