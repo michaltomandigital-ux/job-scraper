@@ -624,12 +624,25 @@ def resolve_offer_url(client: httpx.Client, url: str) -> str | None:
     return f"https://{u.hostname}{path}"  # query nese osobní tokeny (emailToken, sid)
 
 
+JOBS_CZ_ID_RE = re.compile(r"^/(?:rpd|pd)/(\d+)")
+
+
+def canonical_url(url: str) -> str:
+    """Jeden tvar URL pro deduplikaci. jobs.cz od 12/2026 dává i firemní subdoménu
+    (t-mobile.jobs.cz/pd/<id>?originJobAdUuid=…) místo www.jobs.cz/rpd/<id>/: obojí = www.jobs.cz/rpd/<id>/."""
+    u = urlparse(url)
+    m = JOBS_CZ_ID_RE.match(u.path)
+    if m and (u.hostname or "").endswith("jobs.cz"):
+        return f"https://www.jobs.cz/rpd/{m.group(1)}/"
+    return url
+
+
 def load_recent_rejects(today: date | None = None) -> set[str]:
     """URL nabídek vyřazených v posledních MAX_POSTED_DAYS dnech (logs/vyrazene.csv): nestahují se znovu."""
     cutoff = ((today or date.today()) - timedelta(days=MAX_POSTED_DAYS)).isoformat()
     try:
         with open(LOG_DIR / "vyrazene.csv", encoding="utf-8-sig", newline="") as f:
-            return {row[2] for row in csv.reader(f, delimiter=";") if len(row) > 2 and row[0] >= cutoff}
+            return {canonical_url(row[2]) for row in csv.reader(f, delimiter=";") if len(row) > 2 and row[0] >= cutoff}
     except OSError:
         return set()
 
@@ -675,8 +688,9 @@ def parse_jobs_cz(html: str, today: date | None = None) -> list[Job]:
         if not a or not a.get("href"):
             continue
         href = urljoin(JOBS_CZ["base"], a["href"])
-        m = re.search(r"/(rpd|nabidka)/([\w-]+)", href)
-        url = f"{JOBS_CZ['base']}/{m.group(1)}/{m.group(2)}/" if m else href  # bez /rpd/ a /nabidka/ zůstává query (nese ID)
+        m = re.search(r"/(rpd|pd|nabidka)/([\w-]+)", href)  # /pd/ = firemní subdoména (t-mobile.jobs.cz/pd/<id>)
+        kind = "rpd" if m and m.group(1) == "pd" else m and m.group(1)
+        url = f"{JOBS_CZ['base']}/{kind}/{m.group(2)}/" if m else href  # bez /rpd/ a /nabidka/ zůstává query (nese ID)
         items = [li.get_text(" ", strip=True) for li in card.select(JOBS_CZ["footer_items"])]
         fields = {}
         for li in card.select(JOBS_CZ["fields"]):
@@ -1110,7 +1124,8 @@ def notify_done(res: dict) -> None:
 # ---------------------------------------------------------------- hlavní běh
 def _key(title: str, company: str, place: str) -> tuple:
     """Klíč duplicity. Portál v něm schválně NENÍ: stejná pozice na dvou portálech je jeden řádek."""
-    return tuple(s.strip().lower() for s in (title, company, place))
+    # pomlčka s mezerami i bez („Hradec Králové – Věkoše“ / „Hradec Králové-Věkoše“, jobs.cz 12/2026) = stejné místo
+    return tuple(" ".join(re.sub(r"\s*[-–—]\s*", "-", s).split()).lower() for s in (title, company, place))
 
 
 def _dedupable(key: tuple) -> bool:
@@ -1239,7 +1254,7 @@ def _process(notion: Notion, keywords: list[str] | None, dry_run: bool, jobs: li
                 result["write_errors"] += 1
                 continue
         result["duplicates_archived"] += 1
-    existing_urls = {row["url"] for row in rows}
+    existing_urls = {canonical_url(row["url"]) for row in rows}
 
     # 2) nové kandidáty: o každém rozhoduje jediná funkce decide() (detail se stahuje jen když je potřeba)
     # --dry-run vyhodnotí vše znovu (ladění pravidel); ostrý běh přeskočí nedávno vyřazené (nestahuje detail znovu)
@@ -1249,10 +1264,10 @@ def _process(notion: Notion, keywords: list[str] | None, dry_run: bool, jobs: li
         for j in candidates.values():
             key = _key(j.title, j.company, j.place)
             old = keep.get(key)  # řádek z Notionu; None = pozice se zapsala už v tomto běhu
-            if j.url in existing_urls or (_dedupable(key) and key in keep and not _supersedes(old, j)):
+            if canonical_url(j.url) in existing_urls or (_dedupable(key) and key in keep and not _supersedes(old, j)):
                 result["skipped_existing"] += 1
                 continue
-            if j.url in recent_rejects:
+            if canonical_url(j.url) in recent_rejects:
                 result["skipped_rejected"] += 1
                 continue
             d = decide(j, lambda: fetch_detail_text(client, j, robots_cache), profiles, blacklist)
