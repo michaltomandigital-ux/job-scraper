@@ -2,7 +2,7 @@ name: healthcheck
 
 # Denní kontrola portálů bez scrapingu (healthcheck.py). Při chybě:
 # - problém serveru: jen varování do Telegramu,
-# - změna webu: varování + Claude Code navrhne opravu parseru jako pull request ke schválení (nic nemerguje).
+# - změna webu: varování + Claude Code navrhne opravu parseru jako pull request; s prošlými testy a čitelnou stránkou se mergne sám, jinak čeká na schválení.
 on:
   schedule:
     - cron: "43 4 * * *"  # UTC: denně 5:43 českého času v zimě (GitHub plánované běhy často zpozdí)
