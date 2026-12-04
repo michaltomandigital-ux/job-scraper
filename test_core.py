@@ -108,6 +108,20 @@ def test_problems_text_degraded_does_not_claim_missing_offers():
     assert "portál změnil web" in lay and "chybí, dokud" in lay
 
 
+def test_decisions_guard(monkeypatch):
+    # hlídá sekci Rozhodnutí uživatele v CLAUDE.md: jiné sezení (CLI, úloha, Actions) je nesmí potichu obejít
+    root = Path(__file__).parent
+    assert "## Rozhodnutí uživatele" in (root / "CLAUDE.md").read_text(encoding="utf-8")
+    for wf in (root / ".github" / "workflows").glob("*.yml"):  # opravy jen jako PR, nikdy automatický merge
+        assert "gh pr merge" not in wf.read_text(encoding="utf-8"), wf.name
+    import sys
+    import scrape  # blacklist jen ručně: automatika ho nesmí zapsat
+    monkeypatch.setattr(sys, "argv", ["scrape.py", "--blacklist", "--zapsat"])
+    with pytest.raises(SystemExit, match="nic nezapisuje"):
+        scrape.main()
+    assert not hasattr(core, "apply_blacklist")
+
+
 def test_jenprace_parser_skips_recommended_offers():
     jobs = core.parse_jenprace_cz(read("jenprace_list.html"), today=date(2026, 11, 4))
     assert len(jobs) == 1  # stránka má 99 článků, ale jen 1 je skutečná shoda
