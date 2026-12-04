@@ -198,9 +198,10 @@ def parse_cz_date(text: str, today: date | None = None) -> date | None:
         return today
     if re.search(r"včera|včerejš", t):
         return today - timedelta(days=1)
-    m = re.search(r"méně\s+než\s+(\d+)\s+(týd|dn|dní)", t)  # jobs.cz od 12/2026: jen hrubé stáří, bereme horní mez
+    m = re.search(r"(méně|více)\s+než\s+(\d+)?\s*(týd|dn|dní|měsíc)", t)  # jobs.cz od 12/2026: jen hrubé stáří
     if m:
-        return today - timedelta(days=int(m.group(1)) * (7 if m.group(2) == "týd" else 1) - 1)
+        days = int(m.group(2) or 1) * {"týd": 7, "měsíc": 30}.get(m.group(3), 1)
+        return today - timedelta(days=days - 1 if m.group(1) == "méně" else days + 1)  # méně = horní mez, více = starší
     m = re.search(r"(\d{1,2})\.\s*([a-zěščřžýáíéúůťďňó]+)", t)
     if m and m.group(2) in CZ_MONTHS:
         try:
