@@ -100,6 +100,14 @@ def test_parse_cz_date_rough_age():
         assert core.parse_cz_date(no_date, t) is None
 
 
+def test_problems_text_degraded_does_not_claim_missing_offers():
+    txt = core.problems_text({"jobs.cz": "degraded (291 nabídek, firma+místo u 100%, datum u 33%), 291 nabídek",
+                              "jenprace.cz": "layout_changed"})
+    deg, lay = txt.splitlines()
+    assert "portál změnil web" in deg and "chybí, dokud" not in deg and "zpracovaly" in deg  # scrape.yml hledá tu frázi
+    assert "portál změnil web" in lay and "chybí, dokud" in lay
+
+
 def test_jenprace_parser_skips_recommended_offers():
     jobs = core.parse_jenprace_cz(read("jenprace_list.html"), today=date(2026, 11, 4))
     assert len(jobs) == 1  # stránka má 99 článků, ale jen 1 je skutečná shoda

@@ -932,9 +932,14 @@ def problems_text(problems: dict[str, str]) -> str:
     """Prostý text varování (Telegram ho escapuje). Rozlišuje chybu webu (oprava parseru) a chybu serveru."""
     lines = []
     for name, state in problems.items():
-        if state.startswith(WEB_PROBLEMS):
+        # "portál změnil web" čte scrape.yml (spustí opravu parseru), text proto neměnit
+        if state.startswith("degraded"):
+            lines.append(f"{name}: portál změnil web ({state}). Nabídky se stáhly a zpracovaly, ale u části chybí "
+                         "firma, místo nebo datum; nabídka bez data obchází limit stáří, může projít i starší inzerát. "
+                         "Opravu parseru navrhne denní kontrola portálů jako pull request.")
+        elif state.startswith(WEB_PROBLEMS):
             lines.append(f"{name}: portál změnil web ({state}). Nabídky z něj chybí, dokud se neopraví parser. "
-                         "Návrh opravy přijde z denní kontroly portálů jako pull request ke schválení.")
+                         "Opravu parseru navrhne denní kontrola portálů jako pull request.")
         else:
             lines.append(f"{name}: problém na straně portálu ({state}). V kódu není co opravovat, "
                          "pokud to trvá, zkontroluj portál ručně.")
