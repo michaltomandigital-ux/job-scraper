@@ -163,19 +163,6 @@
       ]
     },
     {
-      "nazev": "5 Ostatní",
-      "search": [
-        "skladník",
-        "montáž"
-      ],
-      "title": [
-        "skladn",
-        "montáž|montážn",
-        "\\bskladu\\b"
-      ],
-      "signaly": []
-    },
-    {
       "nazev": "6 Práce s AI",
       "search": [
         "AI",
@@ -227,6 +214,21 @@
           ]
         }
       ]
+    }
+  ],
+  "kategorie_vypnuto": [
+    {
+      "nazev": "5 Ostatní",
+      "search": [
+        "skladník",
+        "montáž"
+      ],
+      "title": [
+        "skladn",
+        "montáž|montážn",
+        "\\bskladu\\b"
+      ],
+      "signaly": []
     }
   ]
 }
