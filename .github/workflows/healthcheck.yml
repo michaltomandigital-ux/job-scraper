@@ -79,14 +79,15 @@ jobs:
         run: exit ${{ steps.hc.outputs.rc }}  # problém = červený běh a e-mail od GitHubu
 
   fix:
+    # Claude Code navrhne opravu; job NEMÁ právo zápisu do repa ani jiné tajemství než CLAUDE_CODE_OAUTH_TOKEN.
+    # Agent čte stránku cizího webu (možná prompt injection) a spouští testy, proto výsledek jde jen jako patch
+    # do artefaktu; PR zakládá oddělený job `pr` na čistém stroji (zadání uživatele 2026-12-06).
     needs: check
     if: always() && needs.check.outputs.to_fix != '' && needs.check.outputs.to_fix != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      contents: write
-      pull-requests: write
-      issues: write  # štítek oprava-portalu
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -96,12 +97,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false  # Claude nemá token pro push; pushuje až krok „Pull request“
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-          cache: pip
+          python-version: "3.12"  # bez cache: agent by mohl podstrčit balíčky dalším během (s tokeny Notionu)
 
       - run: pip install -r requirements-dev.txt
 
@@ -117,35 +117,39 @@ jobs:
 
       - name: Návrh opravy (Claude Code)
         env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}  # jediné tajemství v tomto kroku
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}  # jediné tajemství v celém jobu
         run: |
           npm install -g @anthropic-ai/claude-code
           ask() { claude -p "$1" --allowedTools "Read,Edit,Write,Glob,Grep,Bash(python -m pytest:*)" --max-turns 40 2>&1; }
+          state="$(cat "logs/health/$PORTAL.txt" 2>/dev/null)"
           ask "$(cat .github/oprava-portalu.md)
 
-          PORTAL: $PORTAL" > claude_summary.txt || echo "Claude Code skončil chybou." >> claude_summary.txt
+          PORTAL: $PORTAL
+          STAV KONTROLY: $state" > claude_summary.txt || echo "Claude Code skončil chybou." >> claude_summary.txt
           if ! python -m pytest -q > pytest_try.txt 2>&1; then  # druhý pokus s výstupem testů
             ask "$(cat .github/oprava-portalu.md)
 
           PORTAL: $PORTAL
+          STAV KONTROLY: $state
 
           Tvoje předchozí oprava neprošla testy. Výstup:
           $(tail -40 pytest_try.txt)" >> claude_summary.txt || true
           fi
           cat claude_summary.txt
 
-      - name: Ověření
-        id: verify
+      - name: Návrh jako patch (bez tajemství)
         run: |
           set +e
-          changed=$(git status --porcelain | awk '{print $2}' | grep -v '^logs/' | grep -vE '^(claude_summary|pytest_try)\.txt$' | grep -v '_aktualni\.html$')  # fixture připravil workflow, není to oprava
-          echo "$changed"
-          bad=$(echo "$changed" | grep -vE '^(core\.py|test_core\.py|tests/fixtures/.*|tests/|DENIK\.md)$' | grep -v '^$')
-          if [ -z "$changed" ]; then echo "result=none" >> "$GITHUB_OUTPUT"; exit 0; fi
-          if [ -n "$bad" ]; then echo "result=forbidden" >> "$GITHUB_OUTPUT"; echo "Změněny zakázané soubory: $bad"; exit 0; fi
-          python -m pytest -q > pytest.txt 2>&1; t=$?
-          tail -3 pytest.txt
-          python - > sample.txt <<'EOF'
+          mkdir -p /tmp/oprava
+          cp claude_summary.txt /tmp/oprava/ 2>/dev/null
+          rm -f claude_summary.txt pytest_try.txt
+          git add -A -- . ':!logs'
+          git diff --cached --binary > /tmp/oprava/fix.patch
+          if [ ! -s /tmp/oprava/fix.patch ]; then echo none > /tmp/oprava/result; exit 0; fi
+          git diff --cached --name-only
+          python -m pytest -q > /tmp/oprava/pytest.txt 2>&1; t=$?
+          tail -3 /tmp/oprava/pytest.txt
+          python - > /tmp/oprava/sample.txt <<'EOF'
           import os, core
           name = os.environ["PORTAL"]
           html = open(f"logs/health/{name}.html", encoding="utf-8").read()
@@ -153,79 +157,50 @@ jobs:
           print(f"Nový parser přečetl z aktuální stránky {len(jobs)} nabídek. Prvních 5:")
           for j in jobs[:5]:
               print(f"- {j.title} | {j.company} | {j.place} | {j.posted} | {j.url}")
-          open("sample_ok", "w").write("1" if jobs and core.quality(jobs)[0] == "ok" else "0")  # karty se čtou celé
+          open("/tmp/oprava/sample_ok", "w").write("1" if jobs and core.quality(jobs)[0] == "ok" else "0")
           EOF
-          cat sample.txt
-          [ $t -eq 0 ] && echo "result=ok" >> "$GITHUB_OUTPUT" || echo "result=tests_failed" >> "$GITHUB_OUTPUT"
+          cat /tmp/oprava/sample.txt
+          [ $t -eq 0 ] && echo ok > /tmp/oprava/result || echo tests_failed > /tmp/oprava/result
 
-      - name: Pull request
-        id: pr
-        if: steps.verify.outputs.result == 'ok' || steps.verify.outputs.result == 'tests_failed'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RESULT: ${{ steps.verify.outputs.result }}
-        run: |
-          branch="oprava-portalu/$PORTAL"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898+github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$branch"
-          git add core.py test_core.py tests DENIK.md
-          git commit -m "Oprava parseru $PORTAL po změně webu (návrh Claude Code)"
-          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$branch"
-          gh label create oprava-portalu --color D93F0B --description "Návrh opravy parseru ke schválení" --force
-          {
-            echo "Automatický návrh opravy parseru **$PORTAL** po změně webu. **Před merge zkontroluj ukázku nabídek níže.**"
-            echo
-            [ "$RESULT" = "ok" ] && echo "Testy: prošly." || echo "⚠️ Testy: NEPROŠLY, oprava není hotová. Nemerguj."
-            echo; echo "### Ukázka z aktuální stránky"; echo '```'; cat sample.txt; echo '```'
-            echo; echo "### Shrnutí od Claude Code"; cat claude_summary.txt
-            echo; echo "### Testy"; echo '```'; tail -20 pytest.txt; echo '```'
-            echo; echo "Po merge se automaticky spustí ostrý scraping (doběhne nabídky za posledních 14 dní)."
-          } > body.md
-          draft=""; [ "$RESULT" = "ok" ] || draft="--draft"  # s neprošlými testy jen koncept: nejde mergnout omylem
-          url=$(gh pr create $draft --base main --head "$branch" --label oprava-portalu \
-                  --title "Oprava parseru $PORTAL (ke schválení)" --body-file body.md)
-          echo "url=$url" >> "$GITHUB_OUTPUT"
-          # nikdy automatický merge (zadání uživatele 2026-12-04): jen PR ke schválení, po ručním merge spustí scrape.yml ostrý běh
-          [ "$(cat sample_ok 2>/dev/null)" = "1" ] && echo "sample_ok=1" >> "$GITHUB_OUTPUT" || true
-
-      - name: Telegram
+      - uses: actions/upload-artifact@v4
         if: always()
+        with:
+          name: oprava-${{ matrix.portal }}
+          path: /tmp/oprava/
+          retention-days: 7
+
+  pr:
+    # čistý stroj bez agenta: zkontroluje soubory v patchi, založí PR ke schválení, pošle Telegram. Nikdy nemerguje.
+    needs: [check, fix]
+    if: always() && needs.check.outputs.to_fix != '' && needs.check.outputs.to_fix != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write  # štítek oprava-portalu
+    strategy:
+      fail-fast: false
+      matrix:
+        portal: ${{ fromJSON(needs.check.outputs.to_fix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true  # agent nic nevytvořil -> zpráva o neúspěchu
+        with:
+          name: oprava-${{ matrix.portal }}
+          path: oprava/
+
+      - name: PR ke schválení + Telegram
         env:
+          KIND: portal
+          NAME: ${{ matrix.portal }}
+          ALLOWED: '^(core\.py|test_core\.py|tests/fixtures/[^/]+|DENIK\.md)$'
+          GH_TOKEN: ${{ github.token }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          RESULT: ${{ steps.verify.outputs.result }}
-          URL: ${{ steps.pr.outputs.url }}
-          SAMPLE_OK: ${{ steps.pr.outputs.sample_ok }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          # důvod, proč oprava nevznikla (z výstupu Claude Code)
-          reason=""
-          if [ ! -f claude_summary.txt ]; then
-            reason="Krok Claude Code se vůbec nespustil (např. selhal npm install), detail v logu běhu."
-          elif grep -q "Claude Code skončil chybou" claude_summary.txt; then
-            if grep -qiE "auth|oauth|token|401|403|expired|login|credential|subscription|usage limit|rate limit" claude_summary.txt; then
-              reason="Claude Code odmítl přihlášení nebo limit: pravděpodobně vypršel CLAUDE_CODE_OAUTH_TOKEN (předplatné Claude). Obnov token v Settings -> Secrets, detail v logu běhu."
-            else
-              reason="Claude Code skončil chybou, detail v logu běhu."
-            fi
-          elif [ "$RESULT" = "none" ] || [ -z "$RESULT" ]; then
-            reason="Claude Code neprovedl žádnou změnu kódu."
-          fi
-          case "$RESULT" in
-            ok) [ "$SAMPLE_OK" = "1" ] && q="nový parser přečte aktuální stránku (firma, místo, datum)" || q="POZOR: aktuální stránku nový parser nečte celou, viz ukázka"
-                msg="🛠 Návrh opravy $PORTAL čeká na schválení. Testy prošly, $q. Zkontroluj ukázku nabídek v PR a mergni ručně (po merge se spustí ostrý scraping): $URL" ;;
-            tests_failed) msg="⚠️ Návrh opravy $PORTAL nemá prošlé testy, nemerguj. Je nutný ruční zásah: $URL" ;;
-            forbidden) msg="⚠️ Návrh opravy $PORTAL měnil nepovolené soubory, zahozen. Nutný ruční zásah: $RUN" ;;
-            *) msg="⚠️ Opravu $PORTAL se nepodařilo navrhnout automaticky. Důvod: ${reason:-neznámý, viz log běhu} Nutný ruční zásah: $RUN" ;;
-          esac
-          # co Claude Code změnil: první neprázdný řádek shrnutí (jen když vznikl PR)
-          if [ -n "$URL" ] && [ -f claude_summary.txt ]; then
-            what=$(grep -v '^[[:space:]]*#' claude_summary.txt | grep -m1 -v '^[[:space:]]*$' | sed 's/^[#*> -]*//' | cut -c1-300)
-            [ -n "$what" ] && msg="$msg
-Co se změnilo: $what"
-          fi
-          curl -s -o /dev/null -w "Telegram HTTP %{http_code}\n" \
-            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" --data-urlencode "text=${msg}" \
-            --data-urlencode "disable_web_page_preview=true"
+        run: bash .github/oprava_pr.sh

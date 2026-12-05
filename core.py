@@ -50,7 +50,9 @@ CANARY_CITY = "Hradec Králové"
 HEALTH_MIN_CARDS = 3  # méně karet na kontrolním dotazu = layout_changed
 HEALTH_MIN_FILLED = 0.8  # podíl karet s firmou i místem; méně = degraded (selektory polí se rozbily)
 HEALTH_MIN_DATED = 0.5  # podíl karet s přečteným datem (jobs.cz má u části karet "Končí za…")
-WEB_PROBLEMS = ("layout_changed", "degraded")  # chyba v našem parseru -> návrh opravy
+HEALTH_URL_SAMPLES = 3  # kolik odkazů na detail kontrola otevře (víc než polovina nefunkčních = url_broken)
+DETAIL_ALERT_MIN = 5  # ostrý běh: od kolika stažení detailu se hlídá podíl nedostupných
+WEB_PROBLEMS = ("layout_changed", "degraded", "url_broken")  # chyba v našem parseru -> návrh opravy
 # ostatní stavy kromě "ok" (server_error, robots_disallowed, error) = problém na straně portálu -> jen upozornění
 
 ALLOWED_POST_HOSTS = {"api.notion.com", "api.telegram.org"}
@@ -679,6 +681,47 @@ def fetch_detail_text(client: httpx.Client, job: "Job", robots_cache: dict) -> s
         return None
 
 
+def broken_detail_urls(client: httpx.Client, jobs: list["Job"]) -> tuple[int, list[str]]:
+    """Otevře detail prvních HEALTH_URL_SAMPLES nabídek (robots hlídá, pauza jako vždy). Vrací (kolik ověřeno, URL,
+    které nevedou na inzerát: ne 200 nebo detail neodpovídá názvu). Odkaz zakázaný robots.txt se neověřuje."""
+    robots_cache: dict = {}
+    checked, bad = 0, []
+    for j in jobs:
+        if checked >= HEALTH_URL_SAMPLES:
+            break
+        u = urlparse(j.url)
+        try:
+            if u.netloc not in robots_cache:
+                robots_cache[u.netloc] = robots_parser(client, f"{u.scheme}://{u.netloc}")
+        except httpx.HTTPError:
+            break  # robots.txt detailu nedostupný: problém serveru, ne odkazu
+        if not robots_cache[u.netloc].can_fetch(USER_AGENT, j.url):
+            continue
+        checked += 1
+        text = fetch_detail_text(client, j, robots_cache)
+        if text is None or not title_matches(j.title, j.place, text):
+            bad.append(j.url)
+    return checked, bad
+
+
+def _urls_broken(checked: int, bad: list[str]) -> str:
+    """Popis pro stav url_broken, nebo "" když odkazy fungují (stačí jeden neověřený vzorek navíc pro shodu)."""
+    if checked >= 2 and len(bad) * 2 > checked:
+        return f"odkazy na detail nevedou na inzerát ({len(bad)} z {checked}): {', '.join(bad)}"
+    return ""
+
+
+def _fetch_counted(client: httpx.Client, job: "Job", robots_cache: dict, stats: dict) -> str | None:
+    """fetch_detail_text + počítání nedostupných detailů po portálech (zákaz robots.txt se nepočítá)."""
+    text = fetch_detail_text(client, job, robots_cache)
+    rp = robots_cache.get(urlparse(job.url).netloc)
+    if text is not None or (rp and rp.can_fetch(USER_AGENT, job.url)):
+        s = stats.setdefault(job.portal, [0, 0])
+        s[0] += 1
+        s[1] += text is None
+    return text
+
+
 # ---------------------------------------------------------------- portály
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 # jobs.cz 12/2026: karta odkazuje na /nabidka/<uuid>/, ta ale vrací 404 („Na tuhle stránku nevede žádná značená
@@ -904,6 +947,8 @@ def check_portal_full(client: httpx.Client, name: str, keywords: list[str]) -> t
         return state, info + tail, card_page
     if failed * 2 > asked:  # víc než polovina dotazů selhala: problém serveru, i když něco prošlo
         return "server_error", info + tail, ""
+    if (why := _urls_broken(*broken_detail_urls(client, list(cards.values())))):  # karty sedí, ale odkaz vede do prázdna
+        return "url_broken", why, card_page
     return "ok", info + tail, ""
 
 
@@ -954,6 +999,8 @@ def check_portal(client: httpx.Client, name: str, today: date | None = None) -> 
                                       f"nejvýš {len(jobs)} nabídek", r.text)
             continue
         state, info = quality(jobs)
+        if state == "ok" and (why := _urls_broken(*broken_detail_urls(client, jobs))):
+            return "url_broken", f"„{kw}“: {why}", r.text
         return state, f"„{kw}“: {info}", r.text if state == "degraded" else ""
     return last
 
@@ -972,6 +1019,9 @@ def problems_text(problems: dict[str, str]) -> str:
             lines.append(f"{name}: portál změnil web ({state}). Nabídky se stáhly a zpracovaly, ale u části chybí "
                          "firma, místo nebo datum; nabídka bez data obchází limit stáří, může projít i starší inzerát. "
                          "Opravu parseru navrhne denní kontrola portálů jako pull request.")
+        elif state.startswith("url_broken"):
+            lines.append(f"{name}: portál změnil web ({state}). Odkazy na inzeráty z výpisu nevedou na detail, "
+                         "nabídky z něj se proto nezapisují. Opravu navrhne denní kontrola portálů jako pull request.")
         elif state.startswith(WEB_PROBLEMS):
             lines.append(f"{name}: portál změnil web ({state}). Nabídky z něj chybí, dokud se neopraví parser. "
                          "Opravu parseru navrhne denní kontrola portálů jako pull request.")
@@ -1281,6 +1331,7 @@ def _process(notion: Notion, keywords: list[str] | None, dry_run: bool, jobs: li
     # --dry-run vyhodnotí vše znovu (ladění pravidel); ostrý běh přeskočí nedávno vyřazené (nestahuje detail znovu)
     recent_rejects = set() if dry_run else load_recent_rejects()
     reject_rows: list[list[str]] = []
+    detail_stats: dict[str, list[int]] = {}  # portál -> [stažení detailu, nedostupných]
     with httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=30, follow_redirects=True) as client:
         for j in candidates.values():
             key = _key(j.title, j.company, j.place)
@@ -1291,7 +1342,7 @@ def _process(notion: Notion, keywords: list[str] | None, dry_run: bool, jobs: li
             if canonical_url(j.url) in recent_rejects:
                 result["skipped_rejected"] += 1
                 continue
-            d = decide(j, lambda: fetch_detail_text(client, j, robots_cache), profiles, blacklist)
+            d = decide(j, lambda: _fetch_counted(client, j, robots_cache, detail_stats), profiles, blacklist)
             if not d.keep:
                 result["excluded"][d.reason] = result["excluded"].get(d.reason, 0) + 1
                 if d.reason not in TRANSIENT_REASONS:
@@ -1323,6 +1374,11 @@ def _process(notion: Notion, keywords: list[str] | None, dry_run: bool, jobs: li
                 result["from_detail"] += 1
             keep[key] = None  # stejná pozice se v tomto běhu nezapíše dvakrát
             result["new"].append(j)
+    # většina detailů nedostupná = odkazy z výpisu vedou do prázdna (12/2026: jobs.cz /nabidka/<uuid>/ = 404); jinak by
+    # se nabídky jen tiše ukládaly se štítkem „ručně ověřit“. Stav url_broken spustí návrh opravy.
+    for name, (n, failed) in detail_stats.items():
+        if n >= DETAIL_ALERT_MIN and failed * 2 > n and not result["portals"].get(name, "").startswith("url_broken"):
+            result["portals"][name] = f"url_broken (detail nešel stáhnout u {failed} z {n} nabídek)"
     if reject_rows or dry_run:
         write_reject_log(reject_rows, dry_run)
     return result

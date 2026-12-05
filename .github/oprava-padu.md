@@ -9,7 +9,7 @@ Postup:
 5. Do `DENIK.md` do sekce „Známé věci“ připiš jeden řádek: datum, příčina pádu, oprava.
 
 Pravidla:
-- Měň jen `core.py`, `scrape.py`, `test_core.py`, `tests/` a `DENIK.md`. Nic jiného (workflow, konfigurace,
+- Měň jen `core.py`, `scrape.py`, `test_core.py`, `tests/fixtures/` (jen soubory přímo v ní) a `DENIK.md`; nikdy `conftest.py` ani nic jiného (návrh s jiným souborem se zahodí). Nic jiného (workflow, konfigurace,
   `profese.json`, `blacklist.txt`) neměň.
 - Tvrdá pravidla z `CLAUDE.md` platí: neměň limity (`MAX_POSTED_DAYS`, `MAX_PAGES`), `REQUEST_PAUSE`, robots,
   `ALLOWED_POST_HOSTS`, `INPUT_HOSTS`, `test_hard_rules_guard`; testy nemaž ani neoslabuj.

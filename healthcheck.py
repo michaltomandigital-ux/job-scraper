@@ -36,6 +36,7 @@ def main() -> int:
                 web_broken.append(name)
                 out_dir.mkdir(parents=True, exist_ok=True)
                 (out_dir / f"{name}.html").write_text(page, encoding="utf-8")
+                (out_dir / f"{name}.txt").write_text(f"{state}: {info}", encoding="utf-8")  # pro návrh opravy (url_broken)
 
     if os.getenv("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
