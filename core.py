@@ -680,8 +680,24 @@ def fetch_detail_text(client: httpx.Client, job: "Job", robots_cache: dict) -> s
 
 
 # ---------------------------------------------------------------- portály
+_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+# jobs.cz 12/2026: karta odkazuje na /nabidka/<uuid>/, ta ale vrací 404 („Na tuhle stránku nevede žádná značená
+# cesta“). Funkční je /rpd/<číselné ID>/; dvojici uuid -> ID nese JSON ve stránce (i s escapovanými uvozovkami).
+JOBS_CZ_ITEM_RE = re.compile(rf'item_id\\?"\s*:\s*\\?"(\d+)\\?"\s*,\s*\\?"item_uuid\\?"\s*:\s*\\?"({_UUID})')
+JOBS_CZ_ADVERT_RE = re.compile(
+    rf'advertId\\?"\s*:\s*\\?"({_UUID})(?:(?!advertId).){{0,20000}}?recruitmentId\\?"\s*:\s*\\?"?(\d+)', re.S)
+
+
+def jobs_cz_ids(html: str) -> dict[str, str]:
+    """uuid inzerátu -> číselné ID z JSON ve stránce výpisu."""
+    ids = {u: i for u, i in JOBS_CZ_ADVERT_RE.findall(html)}
+    ids.update({u: i for i, u in JOBS_CZ_ITEM_RE.findall(html)})
+    return ids
+
+
 def parse_jobs_cz(html: str, today: date | None = None) -> list[Job]:
     soup = BeautifulSoup(html, "html.parser")
+    ids = jobs_cz_ids(html)
     jobs: list[Job] = []
     for card in soup.select(JOBS_CZ["card"]):
         a = card.select_one(JOBS_CZ["link"])
@@ -689,8 +705,13 @@ def parse_jobs_cz(html: str, today: date | None = None) -> list[Job]:
             continue
         href = urljoin(JOBS_CZ["base"], a["href"])
         m = re.search(r"/(rpd|pd|nabidka)/([\w-]+)", href)  # /pd/ = firemní subdoména (t-mobile.jobs.cz/pd/<id>)
-        kind = "rpd" if m and m.group(1) == "pd" else m and m.group(1)
-        url = f"{JOBS_CZ['base']}/{kind}/{m.group(2)}/" if m else href  # bez /rpd/ a /nabidka/ zůstává query (nese ID)
+        if m and m.group(1) == "nabidka":
+            rid = ids.get(m.group(2).lower())
+            if not rid:  # bez číselného ID by URL vedla na 404 -> karta se nepoužije (celá stránka bez ID = layout_changed)
+                continue
+            url = f"{JOBS_CZ['base']}/rpd/{rid}/"
+        else:
+            url = f"{JOBS_CZ['base']}/rpd/{m.group(2)}/" if m else href  # bez /rpd/ zůstává query (nese ID)
         items = [li.get_text(" ", strip=True) for li in card.select(JOBS_CZ["footer_items"])]
         fields = {}
         for li in card.select(JOBS_CZ["fields"]):

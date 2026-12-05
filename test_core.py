@@ -64,7 +64,9 @@ def test_jobs_cz_parser_current_page():
     j = jobs[0]
     assert j.title == "Specialista/ka obchodní a provozní administrativy"
     assert j.company == "ABCtech s.r.o." and j.place == "Hradec Králové-Piletice"
-    assert j.url == "https://www.jobs.cz/nabidka/c86070b3-02d5-4037-8627-974c1f516eb8/"
+    # /nabidka/<uuid>/ vrací 404, číselné ID z JSON ve stránce (item_id / recruitmentId)
+    assert j.url == "https://www.jobs.cz/rpd/2001529443/"
+    assert jobs[1].url == "https://www.jobs.cz/rpd/2001525451/"
     assert j.posted == date(2026, 11, 20)  # "Méně než 2 týdny" -> horní mez
     assert jobs[1].company == "Smarty CZ a.s."
     assert jobs[1].posted == date(2026, 11, 4)  # "Méně než měsíc" = 15-29 dní: mimo MAX_POSTED_DAYS, dřív None = prošlo
@@ -322,6 +324,15 @@ def test_robots_disallow_all_raises(monkeypatch):
     handler = lambda req: httpx.Response(200, text="User-agent: *\nDisallow: /\n")
     with pytest.raises(core.RobotsDisallowed):
         _search(monkeypatch, handler)
+
+
+def test_jobs_cz_nabidka_uuid_maps_to_rpd():
+    u1, u2 = "aaaaaaaa-1111-2222-3333-444444444444", "bbbbbbbb-1111-2222-3333-444444444444"
+    card = lambda u: f'<article id="advert-{u}"><a data-testid="advert-link" href="/nabidka/{u}/?rps=2233">T</a></article>'
+    # jen escapovaný JSON (RSC) s advertId ... recruitmentId; u2 ve stránce ID nemá -> karta se zahodí (404)
+    js = f'<script>{{\\"metadata\\":{{\\"advertId\\":\\"{u1}\\"}},\\"deprecated\\":{{\\"recruitmentId\\":2001000001}}}}</script>'
+    jobs = core.parse_jobs_cz(card(u1) + card(u2) + js)
+    assert [j.url for j in jobs] == ["https://www.jobs.cz/rpd/2001000001/"]
 
 
 def test_jobs_cz_link_without_rpd_keeps_query():
