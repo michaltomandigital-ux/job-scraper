@@ -136,7 +136,8 @@
         "telefonick\\w+ prodej|telefonní prodej",
         "prodejc\\w*[^|]{0,25}(mobiln|\\bict\\b)",
         "^(?!.*(investiční|finanční|pojišťovací|realit))(?=.*(obchodník|obchodnice|obchodní (konzultant|specialist|poradc)|specialist\\w* (prodeje|obchodu)|konzultant\\w* prodeje|sales manager|klientsk\\w+ poradc))",
-        "prodejní specialist"
+        "prodejní specialist",
+        "brand retail expert"
       ],
       "pravidla": [
         {
@@ -161,19 +162,6 @@
         "inside ?sales",
         "péče o (stávající|současn)\\w* (klient|zákazník)"
       ]
-    },
-    {
-      "nazev": "5 Ostatní",
-      "search": [
-        "skladník",
-        "montáž"
-      ],
-      "title": [
-        "skladn",
-        "montáž|montážn",
-        "\\bskladu\\b"
-      ],
-      "signaly": []
     },
     {
       "nazev": "6 Práce s AI",
@@ -227,6 +215,21 @@
           ]
         }
       ]
+    }
+  ],
+  "kategorie_vypnuto": [
+    {
+      "nazev": "5 Ostatní",
+      "search": [
+        "skladník",
+        "montáž"
+      ],
+      "title": [
+        "skladn",
+        "montáž|montážn",
+        "\\bskladu\\b"
+      ],
+      "signaly": []
     }
   ]
 }
