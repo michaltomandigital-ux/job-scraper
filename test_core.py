@@ -16,6 +16,7 @@ read = lambda n: (FIX / n).read_text(encoding="utf-8")
 
 _load_shipped = core.load_profiles  # dodávaný profese.json (jen test platnosti souboru)
 _real_check_portal = core.check_portal
+_real_broken_detail_urls = core.broken_detail_urls
 
 
 @pytest.fixture(autouse=True)
@@ -24,6 +25,8 @@ def _tmp_logs(tmp_path, monkeypatch):
     # profese.json mění automatika (ladění oborů) -> chování se testuje na zmrazené kopii v tests/fixtures
     monkeypatch.setattr(core, "load_profiles", lambda path=FIX / "profese.json", vypnute=False: _load_shipped(path, vypnute))
     monkeypatch.setattr(core, "check_portal", lambda c, n: ("ok", "test", ""))  # běhy v testech bez sítě
+    # kontroly výpisu netestují odkazy na detail (mají vlastní testy níže): vzorek detailů se neotevírá
+    monkeypatch.setattr(core, "broken_detail_urls", lambda c, jobs: (0, []))
 
 
 def test_parse_cz_date():
@@ -115,7 +118,13 @@ def test_decisions_guard(monkeypatch):
     root = Path(__file__).parent
     assert "## Rozhodnutí uživatele" in (root / "CLAUDE.md").read_text(encoding="utf-8")
     for wf in (root / ".github" / "workflows").glob("*.yml"):  # opravy jen jako PR, nikdy automatický merge
-        assert "gh pr merge" not in wf.read_text(encoding="utf-8"), wf.name
+        text = wf.read_text(encoding="utf-8")
+        assert "gh pr merge" not in text and "/merge" not in text, wf.name
+    # plánovaná úloha: hot-fix jen jako PR (zadání 2026-12-06; dřív commit přímo do main)
+    uloha = (root / "ULOHA.md").read_text(encoding="utf-8")
+    hotfix = uloha[uloha.index("6. **Hot-fix"):uloha.index("7. **Telegram**")]
+    assert "pull request" in hotfix and "NIKDY necommituj kód do `main`" in hotfix and "NIKDY nemerguj" in hotfix
+    assert "do `main` a push" not in hotfix
     import sys
     import scrape  # blacklist jen ručně: automatika ho nesmí zapsat
     monkeypatch.setattr(sys, "argv", ["scrape.py", "--blacklist", "--zapsat"])
@@ -1137,6 +1146,11 @@ def test_cli_newsletter_option_uses_parser(monkeypatch, tmp_path):
     monkeypatch.setattr(core, "run", lambda *a, **k: pytest.fail("bez nabídek se neběží"))
     monkeypatch.setattr("sys.argv", ["scrape.py", "--newsletter", str(empty)])
     assert scrape.main() == 1
+    # prázdný newsletter vedle jiných nabídek (--vstup): ty se zpracují, ale běh skončí chybou (změna formátu e-mailu)
+    monkeypatch.setattr(core, "run", lambda *a, **k: {"portals": {"newsletter": "ok (1)"}, "new": [], "excluded": {}})
+    monkeypatch.setattr(core, "summary", lambda res, dry=False: "")
+    monkeypatch.setattr("sys.argv", ["scrape.py", "--newsletter", str(empty), "--vstup", str(_write_input(tmp_path))])
+    assert scrape.main() == 1
 
 
 def test_newsletter_run_skips_portals_and_uses_whitelist(monkeypatch):
@@ -1527,3 +1541,79 @@ def test_ico_rule_ignores_portal_footer_and_employer_id():
     assert not d("Vedoucí oddělení nabídek a konstrukce", "").keep  # průmysl, ne retail
     assert d("Manažer prodejny (ž/m)", "").category == CAT["3"]
     assert d("Prodejní specialista Xiaomi", "").category == CAT["4"]
+
+
+# ---------------------------------------------------------------- odkazy na detail (url_broken)
+def _detail_site(detail_status=200, detail_body=None):
+    """Výpis jobs.cz s 5 kartami; detail /rpd/<n>/ vrací detail_status a text s názvem (nebo detail_body)."""
+    listing = "<html>" + "".join(
+        f'<article id="advert-{n}"><a data-testid="advert-link" href="/rpd/{n}/">Referent zákaznické podpory {n}</a>'
+        f'<div class="x_StatusNote"><span>Přidáno dnes</span></div><ul>'
+        f'<li><span class="accessibility-hidden">Název firmy:</span><span>Firma {n}</span></li>'
+        f'<li><span class="accessibility-hidden">Lokalita:</span><span>Hradec Králové</span></li></ul></article>'
+        for n in range(1, 6)) + "</html>"
+    def handler(req):
+        if req.url.path == "/robots.txt":
+            return httpx.Response(200, text="")
+        if req.url.path.startswith("/rpd/"):
+            n = req.url.path.strip("/").split("/")[1]
+            body = detail_body if detail_body is not None else f"<main><h1>Referent zákaznické podpory {n}</h1></main>"
+            return httpx.Response(detail_status, text=body)
+        return httpx.Response(200, text=listing)
+    return handler
+
+
+def test_detail_url_check_ok_404_and_wrong_page(monkeypatch):
+    monkeypatch.setattr(core, "broken_detail_urls", _real_broken_detail_urls)
+    assert _check(monkeypatch, _detail_site())[0] == "ok"
+    state, info, page = _check(monkeypatch, _detail_site(404))  # 6. 12.: /nabidka/<uuid>/ = 404
+    assert state == "url_broken" and "/rpd/1/" in info and "advert-1" in page  # podklad pro opravu = výpis
+    assert _check(monkeypatch, _detail_site(200, "<main>Na tuhle stránku nevede žádná značená cesta</main>"))[0] == "url_broken"
+    state, _, page = _full(monkeypatch, _detail_site(404))
+    assert state == "url_broken" and "advert-1" in page
+    assert "url_broken" in core.WEB_PROBLEMS
+    assert "portál změnil web" in core.problems_text({"jobs.cz": "url_broken (x)"})  # scrape.yml podle toho spustí opravu
+
+
+def test_detail_url_check_skips_robots_disallowed(monkeypatch):
+    monkeypatch.setattr(core, "broken_detail_urls", _real_broken_detail_urls)
+    site = _detail_site(404)
+    def handler(req):
+        return httpx.Response(200, text="User-agent: *\nDisallow: /rpd/\n") if req.url.path == "/robots.txt" else site(req)
+    monkeypatch.setattr(core, "REQUEST_PAUSE", 0)
+    jobs = core.parse_jobs_cz(site(httpx.Request("GET", "https://www.jobs.cz/prace/")).text)
+    assert core.broken_detail_urls(httpx.Client(transport=httpx.MockTransport(handler)), jobs) == (0, [])
+
+
+def test_live_run_flags_mostly_unavailable_details(monkeypatch):
+    # ostrý běh: většina detailů nedostupná -> url_broken (dřív jen tichý štítek „ručně ověřit“ u ~40 nabídek)
+    monkeypatch.setattr(core, "REQUEST_PAUSE", 0)
+    site = _detail_site(404)
+    real_client = httpx.Client
+    monkeypatch.setattr(core.httpx, "Client", lambda **kw: real_client(transport=httpx.MockTransport(site), **kw))
+    jobs = core.parse_jobs_cz(site(httpx.Request("GET", "https://www.jobs.cz/prace/")).text)
+    monkeypatch.setattr(core, "search_portal", lambda c, n, k: (jobs if n == "jobs.cz" else [], 0))
+    res = core._process(_FakeNotion(), None, dry_run=True)
+    assert res["portals"]["jobs.cz"].startswith("url_broken") and "5 z 5" in res["portals"]["jobs.cz"]
+    assert core.portal_problems(res)
+
+
+def test_auto_fix_agent_has_no_write_access():
+    # zadání 2026-12-06: agent (Claude Code) čte cizí web a spouští testy -> v jeho jobu jen čtení repa a jediné
+    # tajemství CLAUDE_CODE_OAUTH_TOKEN; PR zakládá oddělený job bez agenta a jen z povolených souborů
+    root = Path(__file__).parent
+    for name in ("healthcheck.yml", "scrape.yml"):
+        text = (root / ".github" / "workflows" / name).read_text(encoding="utf-8")
+        jobs = re.split(r"\n  ([\w-]+):\n", text.split("\njobs:", 1)[1])
+        jobs = dict(zip(jobs[1::2], jobs[2::2]))
+        agent = [j for j in jobs.values() if "claude -p" in j]
+        assert len(agent) == 1, name
+        a = agent[0]
+        assert "contents: read" in a and not re.search(r"^\s+[\w-]+: write", a, re.M), name
+        assert "persist-credentials: false" in a and "cache: pip" not in a, name
+        assert re.findall(r"secrets\.(\w+)", a) == ["CLAUDE_CODE_OAUTH_TOKEN"] and "github.token" not in a, name
+        pr = jobs["pr"]
+        assert "claude" not in pr.replace("claude_summary", "") and "pytest" not in pr, name  # kód z návrhu se nespouští
+        assert "bash .github/oprava_pr.sh" in pr and "conftest" not in pr and ".github" not in re.search(r"ALLOWED: (.*)", pr)[1]
+    sh = (root / ".github" / "oprava_pr.sh").read_text(encoding="utf-8")
+    assert "gh pr merge" not in sh and "/merge" not in sh and "--auto" not in sh

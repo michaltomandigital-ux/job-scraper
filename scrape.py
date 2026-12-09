@@ -46,6 +46,7 @@ def main():
         return
 
     jobs = None
+    empty_newsletters = []  # newsletter bez jediné nabídky = změnil se formát e-mailu -> nenulový kód (úloha navrhne opravu)
     if args.vstup or args.newsletter:
         jobs = []
         sources = ([(core.load_input_jobs, args.vstup)] if args.vstup else []) + \
@@ -53,6 +54,8 @@ def main():
         for load, path in sources:
             got, dropped = load(path)
             jobs += got
+            if load is core.load_newsletter_jobs and not got:
+                empty_newsletters.append(str(path))
             for why in dropped:
                 print(f"vstup zahozen {why}")
         if args.newsletter and not jobs:
@@ -92,10 +95,13 @@ def main():
             except (RuntimeError, httpx.HTTPError) as e:  # data v Notionu už jsou; text httpx chyby může nést URL s tokenem
                 print(f"Telegram: oznámení selhalo ({e if isinstance(e, RuntimeError) else type(e).__name__})")
 
+    if empty_newsletters:
+        print("\nVAROVÁNÍ: z newsletteru nevzešla žádná použitelná nabídka (změnil se formát e-mailu?): "
+              + ", ".join(empty_newsletters))
     if problems:  # nenulový kód: workflow v GitHub Actions zčervená a GitHub pošle e-mail
         print("\nVAROVÁNÍ:\n" + core.problems_text(problems))
         return 1
-    return 0
+    return 1 if empty_newsletters else 0
 
 
 if __name__ == "__main__":
