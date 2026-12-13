@@ -376,5 +376,59 @@
   "typ": "odeslano",
   "kategorie": "4 Prodej",
   "navrh_oboru": ""
+ },
+ {
+  "datum": "2026-12-03",
+  "typ": "odeslano",
+  "kategorie": "",
+  "navrh_oboru": "Projektová koordinace"
+ },
+ {
+  "datum": "2026-12-03",
+  "typ": "pohovor",
+  "kategorie": "9 Bankovnictví",
+  "navrh_oboru": ""
+ },
+ {
+  "datum": "2026-12-03",
+  "typ": "odeslano",
+  "kategorie": "9 Bankovnictví",
+  "navrh_oboru": ""
+ },
+ {
+  "datum": "2026-12-03",
+  "typ": "odeslano",
+  "kategorie": "9 Bankovnictví",
+  "navrh_oboru": ""
+ },
+ {
+  "datum": "2026-12-03",
+  "typ": "odeslano",
+  "kategorie": "8 Logistika a spedice",
+  "navrh_oboru": ""
+ },
+ {
+  "datum": "2026-12-04",
+  "typ": "odeslano",
+  "kategorie": "4 Prodej",
+  "navrh_oboru": ""
+ },
+ {
+  "datum": "2026-12-05",
+  "typ": "odeslano",
+  "kategorie": "1 Zákaznická podpora",
+  "navrh_oboru": ""
+ },
+ {
+  "datum": "2026-12-08",
+  "typ": "odeslano",
+  "kategorie": "2 Back office a administrativa",
+  "navrh_oboru": ""
+ },
+ {
+  "datum": "2026-12-08",
+  "typ": "odeslano",
+  "kategorie": "3 Retail management",
+  "navrh_oboru": ""
  }
 ]

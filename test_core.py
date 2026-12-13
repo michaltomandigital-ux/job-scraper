@@ -125,6 +125,13 @@ def test_decisions_guard(monkeypatch):
     hotfix = uloha[uloha.index("6. **Hot-fix"):uloha.index("7. **Telegram**")]
     assert "pull request" in hotfix and "NIKDY necommituj kód do `main`" in hotfix and "NIKDY nemerguj" in hotfix
     assert "do `main` a push" not in hotfix
+    # data úlohy jen jako PR (zadání 2026-12-13; dřív push do main, který končil ve větvích bez PR)
+    assert "do `main` a push" not in uloha and "commit `Blacklist: návrhy` do `main`" not in uloha
+    data = uloha[uloha.index("4b. **Uložení dat"):uloha.index("5. **Newslettery")]
+    # úloha se řídí CLAUDE.md, ULOHA.md je jen postup (zadání 2026-12-13)
+    assert "přečti celý `CLAUDE.md`" in uloha and "Řídíš se jen pravidly z `CLAUDE.md`" in uloha
+    assert "zadání uživatele" not in uloha.split("---", 1)[1]  # žádná vlastní rozhodnutí v postupu
+    assert "data-uloha" in data and "NIKDY nemerguj" in data
     import sys
     import scrape  # blacklist jen ručně: automatika ho nesmí zapsat
     monkeypatch.setattr(sys, "argv", ["scrape.py", "--blacklist", "--zapsat"])
@@ -1617,3 +1624,15 @@ def test_auto_fix_agent_has_no_write_access():
         assert "bash .github/oprava_pr.sh" in pr and "conftest" not in pr and ".github" not in re.search(r"ALLOWED: (.*)", pr)[1]
     sh = (root / ".github" / "oprava_pr.sh").read_text(encoding="utf-8")
     assert "gh pr merge" not in sh and "/merge" not in sh and "--auto" not in sh
+
+
+def test_obory_zmeny_nekmita():
+    """Vypnutý obor se nesmí v dalším běhu hned zapnout jen kvůli staré reakci v okně 60 dní (5 Ostatní, 12/2026)."""
+    from datetime import date
+    reakce = [{"datum": "2026-11-06", "typ": "odeslano", "kategorie": "5 Ostatní", "navrh_oboru": ""}]
+    reakce += [{"datum": "2026-12-01", "typ": "odeslano", "kategorie": "4 Prodej", "navrh_oboru": ""}] * core.LEARN_OFF_GAP
+    d = date(2026, 12, 11)
+    assert core.obory_zmeny(reakce, ["4 Prodej", "5 Ostatní"], [], d)["vypnout"] == ["5 Ostatní"]
+    assert core.obory_zmeny(reakce, ["4 Prodej"], ["5 Ostatní"], d)["zapnout"] == []
+    nova = reakce + [{"datum": "2026-12-11", "typ": "odeslano", "kategorie": "5 Ostatní", "navrh_oboru": ""}]
+    assert core.obory_zmeny(nova, ["4 Prodej"], ["5 Ostatní"], d)["zapnout"] == ["5 Ostatní"]
