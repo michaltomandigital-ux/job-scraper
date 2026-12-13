@@ -45,6 +45,7 @@ Zadání a pravidla jsou v `CLAUDE.md`. Tady je historie a to, co se ověřilo n
 - Zámek `.run.lock` starší než hodina se ignoruje (po spadlém běhu).
 
 ## Evidence změn slovníku (nejnovější nahoře)
+- 2026-12-13 (zadání uživatele): plánovaná úloha v claude.ai měla v sobě vlastní kopii postupu z 2. 12. (hot-fix do `main`, zápis blacklistu, bez `git pull`), takže změny `CLAUDE.md`/`ULOHA.md` ze 4.–13. 12. se do ní nepropsaly. Nově text úlohy jen odkazuje na repo; `ULOHA.md` je jen postup, pravidla jen z `CLAUDE.md`.
 - 2026-12-13 (zadání uživatele): plánovaná úloha ukládá data jen jako PR `data-uloha` (krok 4b v `ULOHA.md`), další běhy přidávají do téhož PR; PR přes REST API, protože `gh pr create` (GraphQL) v relaci nefunguje. Hot-fix se větví z `origin/main`.
 - 2026-12-13 (oprava): obor se po vypnutí hned znovu nezapíná (podmínka zapnutí = mezera < 30 reakcí); „5 Ostatní“ kmital 3., 4., 8. a 11. 12. Do `reakce.json` vráceno 9 reakcí z 3.–11. 12., které úloha pushnula jen do větví `claude/relaxed-albattani-*` (push do `main` neprošel). Záznam z 11. 12. o zapnutí kvůli reakci ze skladu byl chybný: zapnula ho reakce z 6. 11. v okně 60 dní.
 - 2026-12-08 (úloha): vypnut obor „5 Ostatní“ (30+ reakcí do jiných oborů od jeho poslední); „4 Prodej“ +výraz `brand retail expert` (2 reakce, 1 ručně přiřazená). Blacklist beze změny.

@@ -128,6 +128,9 @@ def test_decisions_guard(monkeypatch):
     # data úlohy jen jako PR (zadání 2026-12-13; dřív push do main, který končil ve větvích bez PR)
     assert "do `main` a push" not in uloha and "commit `Blacklist: návrhy` do `main`" not in uloha
     data = uloha[uloha.index("4b. **Uložení dat"):uloha.index("5. **Newslettery")]
+    # úloha se řídí CLAUDE.md, ULOHA.md je jen postup (zadání 2026-12-13)
+    assert "přečti celý `CLAUDE.md`" in uloha and "Řídíš se jen pravidly z `CLAUDE.md`" in uloha
+    assert "zadání uživatele" not in uloha.split("---", 1)[1]  # žádná vlastní rozhodnutí v postupu
     assert "data-uloha" in data and "NIKDY nemerguj" in data
     import sys
     import scrape  # blacklist jen ručně: automatika ho nesmí zapsat

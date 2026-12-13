@@ -16,6 +16,7 @@ Platí pro všechny, kdo na projektu pracují: chat v claude.ai, Claude Code CLI
 | 2026-11 | Scraping portálů jen jobs.cz a jenprace.cz, v GitHub Actions Po, St, Pá (`scrape.yml`). prace.cz se neprohledává (zakazuje scraping), jen jeho newslettery. |
 | 2026-11-24 | O nabídce rozhoduje jen `decide()` podle `profese.json`; hledání podle detailu (`signaly`) vypnuto; řidičák „výhodou“ projde; okolí i Holice, Býšť. |
 | 2026-11-24, 2026-12-04 | Blacklist jen ručně na pokyn nebo po potvrzení. Automatika smí jen posílat návrhy do Telegramu, nikdy nezapisuje (ruší naučenou sekci z 2026-12-01). |
+| 2026-12-13 | Plánovaná úloha se řídí jen pravidly z tohoto souboru; `ULOHA.md` je jen postup (co spustit), vlastní pravidla nezavádí a při rozporu se krok neprovede a nahlásí. Text úlohy v claude.ai jen odkazuje na repo (`git pull`, `CLAUDE.md`, `ULOHA.md`), postup se do ní nekopíruje. Ruší kopii postupu přímo v úloze. |
 | 2026-12-13 | Plánovaná úloha nic nepushuje do `main`: data (`reakce.json`, `profese.json`, `DENIK.md`) posílá jako PR se štítkem `data-uloha`, další běhy přidávají commity do téhož otevřeného PR (`ULOHA.md`, krok 4b). Merge dělá jen uživatel. Ruší commit dat přímo do `main`. |
 | 2026-12-01 | Plánovaná úloha sama přidává a vypíná obory podle reakcí v Gmailu (pravidla v části Pravidla pro Claude). |
 | 2026-12-10 | Plánovaná úloha sama doplňuje výrazy (synonyma) do `title` existujícího oboru, když do něj reakci zařadí ručně (postup v `ULOHA.md`, krok 2). Ruší omezení výjimky z 2026-12-01 jen na celé obory. |
@@ -63,7 +64,7 @@ Platí pro všechny, kdo na projektu pracují: chat v claude.ai, Claude Code CLI
 - `mcp_server.py` – tenký MCP server, jediný nástroj `run_scrape(keywords, dry_run)` (mcp 2.x, `MCPServer`; prázdná slova = profese).
 - `telegram_bot.py` – long polling, reaguje JEN na `TELEGRAM_CHAT_ID`, jen `/hledej <slova>`; spouští pouze scraping a posílá jen shrnutí (žádný výčet nabídek).
 - `test_core.py` + `tests/fixtures/` – offline testy (`py -m pytest`), vč. hlídání POST mimo povolené hosty a platnosti `profese.json`. Chování filtru se testuje na zmrazené kopii `tests/fixtures/profese.json` (dodávaný soubor mění automatika); při ručním zadání změny oborů ji aktualizuj taky.
-- `ULOHA.md` – prompt plánované úlohy v claude.ai (newslettery, ladění oborů, hot-fix jen jako PR).
+- `ULOHA.md` – postup plánované úlohy v claude.ai (newslettery, ladění oborů, data a hot-fix jen jako PR); pravidla jen z tohoto souboru, úloha v claude.ai obsahuje jen odkaz na repo.
 - `reakce.json` – anonymní historie reakcí pro ladění oborů (zapisuje `py scrape.py --obory NOVE --zapsat`).
 - `DENIK.md` – stav, historie běhů, evidence změn slovníku, technické poznámky k portálům.
 
