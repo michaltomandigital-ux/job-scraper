@@ -125,6 +125,10 @@ def test_decisions_guard(monkeypatch):
     hotfix = uloha[uloha.index("6. **Hot-fix"):uloha.index("7. **Telegram**")]
     assert "pull request" in hotfix and "NIKDY necommituj kód do `main`" in hotfix and "NIKDY nemerguj" in hotfix
     assert "do `main` a push" not in hotfix
+    # data úlohy jen jako PR (zadání 2026-12-13; dřív push do main, který končil ve větvích bez PR)
+    assert "do `main` a push" not in uloha and "commit `Blacklist: návrhy` do `main`" not in uloha
+    data = uloha[uloha.index("4b. **Uložení dat"):uloha.index("5. **Newslettery")]
+    assert "data-uloha" in data and "NIKDY nemerguj" in data
     import sys
     import scrape  # blacklist jen ručně: automatika ho nesmí zapsat
     monkeypatch.setattr(sys, "argv", ["scrape.py", "--blacklist", "--zapsat"])
