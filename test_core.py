@@ -1617,3 +1617,15 @@ def test_auto_fix_agent_has_no_write_access():
         assert "bash .github/oprava_pr.sh" in pr and "conftest" not in pr and ".github" not in re.search(r"ALLOWED: (.*)", pr)[1]
     sh = (root / ".github" / "oprava_pr.sh").read_text(encoding="utf-8")
     assert "gh pr merge" not in sh and "/merge" not in sh and "--auto" not in sh
+
+
+def test_obory_zmeny_nekmita():
+    """Vypnutý obor se nesmí v dalším běhu hned zapnout jen kvůli staré reakci v okně 60 dní (5 Ostatní, 12/2026)."""
+    from datetime import date
+    reakce = [{"datum": "2026-11-06", "typ": "odeslano", "kategorie": "5 Ostatní", "navrh_oboru": ""}]
+    reakce += [{"datum": "2026-12-01", "typ": "odeslano", "kategorie": "4 Prodej", "navrh_oboru": ""}] * core.LEARN_OFF_GAP
+    d = date(2026, 12, 11)
+    assert core.obory_zmeny(reakce, ["4 Prodej", "5 Ostatní"], [], d)["vypnout"] == ["5 Ostatní"]
+    assert core.obory_zmeny(reakce, ["4 Prodej"], ["5 Ostatní"], d)["zapnout"] == []
+    nova = reakce + [{"datum": "2026-12-11", "typ": "odeslano", "kategorie": "5 Ostatní", "navrh_oboru": ""}]
+    assert core.obory_zmeny(nova, ["4 Prodej"], ["5 Ostatní"], d)["zapnout"] == ["5 Ostatní"]

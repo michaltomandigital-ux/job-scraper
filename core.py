@@ -421,7 +421,8 @@ def obory_zmeny(reakce: list[dict], aktivni: list[str], vypnute: list[str], toda
     return {
         "pridat": [{"obor": k, "pocet": len(v)} for k, v in navrhy.items()
                    if len(v) >= LEARN_ADD_MIN and len({week(d) for d in v}) >= LEARN_ADD_WEEKS],
-        "zapnout": [c for c in vypnute if any(r.get("kategorie") == c for r in recent_add)],
+        # zapnout jen když by obor podle stejného pravidla nebyl hned zase vypnut (jinak kmitá zap/vyp každý běh)
+        "zapnout": [c for c in vypnute if any(r.get("kategorie") == c for r in ordered) and gap(c) < LEARN_OFF_GAP],
         "vypnout": [c for c in aktivni if not protected(c) and gap(c) >= LEARN_OFF_GAP],
     }
 
