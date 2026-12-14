@@ -25,6 +25,8 @@ def main():
     ap.add_argument("--blacklist", nargs="?", const="", metavar="NOVE", help="učení blacklistu z Notionu (stav Vyřazeno); "
                     "NOVE = reakce z Gmailu (pojistka); jen návrhy, blacklist.txt se mění ručně po potvrzení")
     ap.add_argument("--zprava", metavar="TEXT", help="jen poslat zprávu do Telegramu")
+    ap.add_argument("--hlidac", metavar="SOUBOR", help="hlídání výpadků: JSON z `gh api .../actions/workflows/scrape.yml/runs`; "
+                    "vypíše, jestli plánovaný scraping neproběhl (text pro zprávu úlohy)")
     args = ap.parse_args()
 
     if args.detail:
@@ -38,6 +40,11 @@ def main():
         return
     if args.obory is not None:
         print(json.dumps(core.learn(args.obory or None, args.zapsat), ensure_ascii=False, indent=1))
+        return
+    if args.hlidac:
+        with open(args.hlidac, encoding="utf-8") as f:
+            data = json.load(f)
+        print(json.dumps(core.scrape_outage(data.get("workflow_runs", [])), ensure_ascii=False, indent=1))
         return
     if args.zprava:
         core.load_dotenv()

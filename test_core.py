@@ -1,7 +1,8 @@
 """Offline testy (bez sítě): parsery na HTML fixturách + hlídání POST požadavků."""
 import json
 import re
-from datetime import date
+import sys
+from datetime import date, datetime
 from pathlib import Path
 
 import httpx
@@ -70,9 +71,9 @@ def test_jobs_cz_parser_current_page():
     # /nabidka/<uuid>/ vrací 404, číselné ID z JSON ve stránce (item_id / recruitmentId)
     assert j.url == "https://www.jobs.cz/rpd/2001529443/"
     assert jobs[1].url == "https://www.jobs.cz/rpd/2001525451/"
-    assert j.posted == date(2026, 11, 20)  # "Méně než 2 týdny" -> horní mez
+    assert j.posted == date(2026, 11, 25) and j.posted_exact  # přesně z JSON (publishedAt), štítek je jen „Méně než 2 týdny“
     assert jobs[1].company == "Smarty CZ a.s."
-    assert jobs[1].posted == date(2026, 11, 4)  # "Méně než měsíc" = 15-29 dní: mimo MAX_POSTED_DAYS, dřív None = prošlo
+    assert jobs[1].posted == date(2026, 11, 9)  # „Méně než měsíc“; přesně z JSON: mimo MAX_POSTED_DAYS (dřív None = prošlo)
     assert core.parse_cz_date("Více než měsíc", date(2026, 12, 3)) < date(2026, 11, 19)
     assert core.quality(jobs)[0] == "ok"
 
@@ -900,7 +901,7 @@ def test_profile_run_uses_profile_keywords_and_whitelist(monkeypatch, tmp_path):
     assert res["from_detail"] == 1
     assert res["excluded"] == {"bez_shody": 1, "ridicak": 1}
     assert [j.title for j in n.created] == ["Specialista zákaznické péče", "Referent klientů"]
-    assert n.created[0].category == CAT["1"] and n.created[0].score >= core.TITLE_SCORE
+    assert n.created[0].category == CAT["1"]
 
 
 def test_explicit_keywords_skip_whitelist(monkeypatch):
@@ -968,12 +969,16 @@ def test_notion_create_writes_optional_columns_only_when_present(monkeypatch):
     monkeypatch.setattr(core, "_send", lambda c, m, u, **kw: sent.append(kw["json"]) or httpx.Response(200, request=httpx.Request(m, u)))
     n = core.Notion.__new__(core.Notion)
     n.c, n.ds_id, n.has_note = None, "ds", False
-    j = core.Job("Vedoucí prodejny", "F", "Pardubice", "jobs.cz", "u", category="3 Retail management", score=12, source="název")
-    n.optional = frozenset({core.COL_CATEGORY, core.COL_SCORE, core.COL_SOURCE})
+    j = core.Job("Vedoucí prodejny", "F", "Pardubice", "jobs.cz", "u", posted=date(2026, 12, 3),
+                 category="3 Retail management", source="název")
+    n.optional = frozenset({core.COL_CATEGORY, core.COL_SOURCE, core.COL_DATE})
     n.create(j)
     props = sent[-1]["properties"]
     assert props[core.COL_CATEGORY] == {"select": {"name": "3 Retail management"}}
-    assert props[core.COL_SCORE] == {"number": 12} and props[core.COL_SOURCE] == {"select": {"name": "název"}}
+    assert props[core.COL_SOURCE] == {"select": {"name": "název"}} and "Skóre" not in props  # Skóre zrušeno 2026-12-14
+    assert props[core.COL_DATE] == {"date": {"start": "2026-12-03"}}
+    n.create(core.Job("X", "F", "P", "jobs.cz", "u2", posted=date(2026, 12, 1), posted_exact=False))
+    assert core.COL_DATE not in sent[-1]["properties"]  # hrubý štítek „Méně než 2 týdny“ není datum zveřejnění
     n.optional = frozenset()  # sloupce v databázi nejsou -> zápis nesmí spadnout na neexistující vlastnosti
     n.create(j)
     assert core.COL_CATEGORY not in sent[-1]["properties"] and core.COL_URL in sent[-1]["properties"]
@@ -981,10 +986,10 @@ def test_notion_create_writes_optional_columns_only_when_present(monkeypatch):
 
 def test_summary_lists_reasons_and_missing_columns():
     res = {"new": [1], "skipped_existing": 2, "excluded": {"ridicak": 5, "noc": 1}, "from_detail": 1,
-           "skipped_rejected": 3, "missing_columns": ["Skóre"], "write_errors": 0, "portals": {"jobs.cz": "ok (9)"}}
+           "skipped_rejected": 3, "missing_columns": ["Date"], "write_errors": 0, "portals": {"jobs.cz": "ok (9)"}}
     out = core.summary(res)
     assert "vyřazeno: 6 (řidičské oprávnění 5, noční směny 1)" in out
-    assert "nalezeno z detailu" in out and "Skóre" in out and "nedávno vyřazeno): 3" in out
+    assert "nalezeno z detailu" in out and "Date" in out and "nedávno vyřazeno): 3" in out
 
 
 
@@ -1712,3 +1717,49 @@ def test_obory_zmeny_nekmita():
     assert core.obory_zmeny(reakce, ["4 Prodej"], ["5 Ostatní"], d)["zapnout"] == []
     nova = reakce + [{"datum": "2026-12-11", "typ": "odeslano", "kategorie": "5 Ostatní", "navrh_oboru": ""}]
     assert core.obory_zmeny(nova, ["4 Prodej"], ["5 Ostatní"], d)["zapnout"] == ["5 Ostatní"]
+
+
+# ---------------------------------------------------------------- zadání 2026-12-14: Date, hlídač výpadků
+def test_jobs_cz_exact_published_date_from_page_json():
+    jobs = core.parse_jobs_cz((FIX / "jobs_cz_aktualni.html").read_text(encoding="utf-8"), date(2026, 12, 4))
+    assert [(j.posted, j.posted_exact) for j in jobs] == [(date(2026, 11, 25), True), (date(2026, 11, 9), True)]
+    # bez JSON (starší rozložení) zůstává štítek; hrubý odhad se označí, aby nešel do Notionu jako datum
+    card = ('<article class="SearchResultCard"><h2><a class="SearchResultCard__titleLink" href="/rpd/5/">A</a></h2>'
+            '<div class="SearchResultCard__status">Méně než 2 týdny</div></article>')
+    j = core.parse_jobs_cz(card, date(2026, 12, 4))
+    assert j and j[0].posted == date(2026, 11, 21) and j[0].posted_exact is False
+
+
+def test_scrape_cron_matches_workflow():
+    wf = (Path(__file__).parent / ".github" / "workflows" / "scrape.yml").read_text(encoding="utf-8")
+    assert f'cron: "{core.SCRAPE_CRON}"' in wf  # hlídač počítá termíny ze stejného rozvrhu
+
+
+def _run_rec(ts, event="schedule", conclusion="success"):
+    return {"created_at": ts, "event": event, "conclusion": conclusion}
+
+
+def test_scrape_outage_detects_missed_slot_and_ignores_noise():
+    t = lambda s: datetime.fromisoformat(s)
+    runs = [_run_rec("2026-12-04T14:00:00Z", conclusion="failure"),  # běh proběhl (selhání hlásí scrape.yml sám)
+            _run_rec("2026-12-05T23:28:00Z", event="push", conclusion="failure"),  # chyba souboru workflowu
+            _run_rec("2026-12-07T09:00:00Z", event="pull_request", conclusion="skipped")]  # merge bez štítku
+    o = core.scrape_outage(runs, t("2026-12-08T11:00:00+00:00"))
+    assert o["vypadek"] and o["termin"].startswith("2026-12-07") and o["posledni_beh"].startswith("2026-12-04")
+    assert "Po 7. 12." in o["zprava"] and core.SCRAPE_WORKFLOW_URL in o["zprava"]
+    assert not core.scrape_outage(runs, t("2026-12-08T06:00:00+00:00"))["vypadek"]  # tolerance 26 h ještě běží
+    late = runs + [_run_rec("2026-12-08T04:30:00Z")]  # zpožděný plánovaný běh (GitHub až o ~24 h) = v pořádku
+    assert not core.scrape_outage(late, t("2026-12-08T11:00:00+00:00"))["vypadek"]
+    manual = runs + [_run_rec("2026-12-08T10:00:00Z", event="workflow_dispatch")]
+    assert not core.scrape_outage(manual, t("2026-12-08T11:00:00+00:00"))["vypadek"]
+    assert core.scrape_outage([], t("2026-12-14T12:00:00+00:00"))["vypadek"]
+
+
+def test_scrape_cli_hlidac(tmp_path, capsys, monkeypatch):
+    f = tmp_path / "behy.json"
+    f.write_text(json.dumps({"workflow_runs": []}), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["scrape.py", "--hlidac", str(f)])
+    import scrape
+    scrape.main()
+    out = json.loads(capsys.readouterr().out)
+    assert out["vypadek"] is True and out["zprava"]
