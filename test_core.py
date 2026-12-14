@@ -753,7 +753,7 @@ def test_whitelist_title_match_gives_category_and_priority():
         "Sekretářka": "2", "Specialista metodické podpory, oblast fakturace": "2",
         "Prodejce mobilních telefonů junior": "4", "Prodejce / prodejkyně ICT": "4",
         "Asistent nákupčího": "2", "Project Administrator": "2", "Projektový administrátor": "2",
-        "Koordinátor/ka marketingu a nákupu (práce s AI)": "6", "Specialista pro umělou inteligenci": "6",
+        "Koordinátor/ka projektů (práce s AI)": "6", "Specialista pro umělou inteligenci": "6",
         # 2026-12-01: přechýlení přes lomítko a obchodní pozice (obecné názvy, ne skutečné reakce: repo je veřejné)
         "Asistent/ka prodeje": "2", "Referent/ka obchodní administrativy": "2",
         "Specialista/ka podpory obchodu": "2", "Telefonista/ka klientské péče": "1",
@@ -917,14 +917,31 @@ def test_unverified_detail_is_saved_with_manual_label(monkeypatch):
 
 
 def test_rejected_offers_are_logged_and_skipped_next_run(monkeypatch):
-    first = _run_profiles(monkeypatch, _jobs(), {}, _FakeNotion())
-    assert first["excluded"] == {"bez_shody": 2}
+    details = {"https://www.jobs.cz/rpd/3/": "Požadujeme řidičský průkaz skupiny B"}
+    first = _run_profiles(monkeypatch, _jobs(), details, _FakeNotion())
+    assert first["excluded"] == {"bez_shody": 2, "ridicak": 1}
     rows = [r.split(";") for r in (core.LOG_DIR / "vyrazene.csv").read_text(encoding="utf-8-sig").splitlines()]
-    assert rows[0][2] == "url" and {r[2] for r in rows[1:]} == {"https://www.jobs.cz/rpd/2/", "https://www.jobs.cz/rpd/4/"}
-    assert all(r[6] == "bez shody s obory" for r in rows[1:])  # důvod je v logu čitelně
-    second = _run_profiles(monkeypatch, _jobs(), {}, _FakeNotion(rows=[]))
-    assert second["skipped_rejected"] == 2 and "https://www.jobs.cz/rpd/2/" not in second["fetched"]
-    assert second["excluded"] == {}
+    assert rows[0][2] == "url" and {r[2] for r in rows[1:]} == {f"https://www.jobs.cz/rpd/{i}/" for i in (2, 3, 4)}
+    assert sorted(r[6] for r in rows[1:]) == ["bez shody s obory"] * 2 + ["řidičské oprávnění"]  # důvod je v logu čitelně
+    second = _run_profiles(monkeypatch, _jobs(), details, _FakeNotion(rows=[]))
+    # přeskočí se jen vyřazení podle detailu (šetří stažení); podle názvu se vyhodnotí znovu (audit 2026-12-14:
+    # nové synonymum z úlohy jinak 14 dní nezabralo) a detail se u nich ani tak nestahuje
+    assert second["skipped_rejected"] == 1 and "https://www.jobs.cz/rpd/3/" not in second["fetched"]
+    assert second["excluded"] == {"bez_shody": 2} and second["fetched"] == ["https://www.jobs.cz/rpd/1/"]
+
+
+def test_skip_list_ignores_title_only_rejects_after_rule_change(monkeypatch, tmp_path):
+    # vyřazeno „bez shody“, pak úloha přidá synonymum: příští běh nabídku musí pustit, ne přeskočit
+    j = [core.Job("Vedoucí prodejny", "F", "Pardubice", "jobs.cz", "https://www.jobs.cz/rpd/7/")]
+    data = json.loads(PROFILES_FIXTURE.read_text(encoding="utf-8"))
+    data["kategorie"] = [c for c in data["kategorie"] if not c["nazev"].startswith("3 ")]  # obor ještě neexistuje
+    narrow = tmp_path / "profese.json"
+    narrow.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(core, "load_profiles", lambda *a, **k: _load_shipped(narrow))
+    assert _run_profiles(monkeypatch, j, {}, _FakeNotion())["excluded"] == {"bez_shody": 1}
+    monkeypatch.setattr(core, "load_profiles", lambda *a, **k: PROFILES)  # obor přidán
+    res = _run_profiles(monkeypatch, j, {}, _FakeNotion())
+    assert res["skipped_rejected"] == 0 and [x.title for x in res["new"]] == ["Vedoucí prodejny"]
 
 
 def test_dry_run_logs_reasons_but_never_skips(monkeypatch):
@@ -1530,6 +1547,65 @@ def test_learn_blacklist_skips_terms_that_are_categories(monkeypatch, tmp_path):
     z = core.learn_blacklist(None)
     assert any(p["vyraz"] == "asistent prodeje" for p in z["rozpor_s_oborem"])  # kat. 2: blacklist ho nesmí zabít
     assert any(p["vyraz"] == "přes agenturu" for p in z["pridat"])  # upřesnění, které obor neurčuje, se naučí
+
+
+def test_learn_blacklist_counts_only_wanted_statuses(monkeypatch, tmp_path):
+    # audit 2026-12-14: „Claude Code miss“ (chyba bota) se počítal jako chtěná nabídka a blokoval návrhy
+    rows = [{"key": (f"skladník expedice {i}", "f", "p"), "status": "Vyřazeno", "id": "", "url": "", "created": ""}
+            for i in range(10)]
+    rows += [{"key": ("Skladník expedice", "f", "p"), "status": s, "id": "", "url": "", "created": ""}
+             for s in ("Claude Code miss", "Nový")]
+    class N:
+        def __init__(self, *a): pass
+        def load_rows(self): return rows
+        def close(self): pass
+    monkeypatch.setattr(core, "Notion", N)
+    monkeypatch.setenv("NOTION_TOKEN", "t"); monkeypatch.setenv("NOTION_DATABASE_ID", "d")
+    monkeypatch.setattr(core, "load_dotenv", lambda: None)
+    bl = tmp_path / "blacklist.txt"; bl.write_text("řidič\n", encoding="utf-8")
+    monkeypatch.setattr(core, "load_blacklist", lambda path=bl: _load_bl(path))
+    monkeypatch.setattr(core, "learned_blacklist", lambda path=bl: _learned(path))
+    monkeypatch.setattr(core, "load_profiles", lambda *a, **k: [])  # bez oborů: návrh nesmí skončit v rozporu s oborem
+    z = core.learn_blacklist(None)
+    assert z["chtenych"] == 0 and any(p["vyraz"] == "skladník" for p in z["pridat"])
+    rows.append({"key": ("Skladník expedice", "f", "p"), "status": "Poslán", "id": "", "url": "", "created": ""})
+    z = core.learn_blacklist(None)
+    assert z["chtenych"] == 1 and not any(p["vyraz"] == "skladník" for p in z["pridat"])  # chtěný název blokuje
+
+
+def test_audit_2026_12_14_category_gaps():
+    d = lambda t: _decide(t, "Nabízíme práci.", profiles=PROFILES)
+    for t in ("Referent/ka logistiky a dopravy", "Logistik - plánovač", "Speditér mezinárodní přepravy", "Referent expedice"):
+        assert d(t).category == CAT["8"], t
+    for t in ("Skladník expedice", "Operátor expedice", "Pracovník logistiky - sklad"):
+        assert d(t).category != CAT["8"], t  # sklad patří do vypnutelného oboru 5, ne do logistiky
+    assert d("Koordinátor/ka projektů (práce s AI)").category == CAT["6"]
+    for t in ("AI Engineer", "Senior AI Architect", "AI Solutions & Innovation Lead", "Specialista/ka bezpečnosti AI",
+              "Mainstreaming AI Developer", "Zástupce/Zástupkyně ředitelky pro provoz, digitalizaci a AI"):
+        assert d(t).category != CAT["6"], t
+    for t in ("Zástupce / zástupkyně vedoucí prodejny", "Vedoucí směny - Hradec Králové", "Vedoucí úseku pokladen"):
+        assert d(t).category == CAT["3"], t
+    for t in ("Zástupce vedoucího výroby", "Vedoucí směny ve výrobě"):
+        assert d(t).category != CAT["3"], t
+    assert core.hard_reason("Skladník, obsluha manipulačních vozíků") == "vzv"
+    assert core.hard_reason("Skladník/retrakář") == "vzv"
+
+
+def test_telegram_send_splits_single_overlong_line(monkeypatch):
+    sent = []
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "1")
+    monkeypatch.setattr(core, "_send", lambda c, m, u, **kw: sent.append(kw["json"]["text"]) or httpx.Response(200))
+    core.telegram_send("x" * 9000)
+    assert all(0 < len(t) <= 4000 for t in sent) and "".join(sent).replace(chr(10), "") == "x" * 9000
+
+
+def test_missing_note_column_is_reported(monkeypatch):
+    n = _FakeNotion()
+    n.has_note, n.optional = False, frozenset(core.OPTIONAL_COLS)
+    res = _run(monkeypatch, n, True)
+    assert res["missing_columns"] == [core.COL_NOTE]  # jinak se štítek „ručně ověřit“ tiše zahodí
+    assert "Poznámka" in core.summary(res, True)
 
 
 _load_bl, _learned = core.load_blacklist, core.learned_blacklist
