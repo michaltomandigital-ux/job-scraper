@@ -13,7 +13,7 @@ Projekt jsem postavil s pomocí AI (**Claude Code**): zadával jsem požadavky a
    - tvrdá vyřazení: řidičák jako požadavek, VZV, noční směny, nepřetržitý a třísměnný provoz,
    - shoda s obory v názvu, případně pravidla podle textu detailu (např. provize, práce na IČO),
    - každé vyřazení má důvod a zapíše se do auditního logu.
-3. **Ukládá** vhodné nabídky do Notionu (kategorie, skóre, stav „Nový“) a hlídá duplicity – stejná pozice na dvou portálech je jeden řádek, novější inzerát nahradí starší.
+3. **Ukládá** vhodné nabídky do Notionu (kategorie, datum zveřejnění, stav „Nový“) a hlídá duplicity – stejná pozice na dvou portálech je jeden řádek, novější inzerát nahradí starší.
 4. **Oznamuje** výsledek běhu (počty nových, vyřazených a podle důvodu) na Telegram.
 
 ## Etika a bezpečnost

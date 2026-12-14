@@ -10,7 +10,7 @@ import re
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote_plus, urljoin, urlparse
 from urllib.robotparser import RobotFileParser
@@ -38,9 +38,9 @@ STATUS_NEW = "Nový"
 MANUAL_LABEL = "ručně ověřit"  # štítek do COL_NOTE, když nešlo ověřit detail
 # Další volitelné sloupce (API je nevytvoří, přidej ručně): bez nich se příslušná hodnota prostě nezapíše.
 COL_CATEGORY = "Kategorie"  # select
-COL_SCORE = "Skóre"  # number
 COL_SOURCE = "Nalezeno z"  # select: "název" / "detail"
-OPTIONAL_COLS = {COL_CATEGORY: "select", COL_SCORE: "number", COL_SOURCE: "select"}
+COL_DATE = "Date"  # date: datum zveřejnění inzerátu (zadání 2026-12-14); hrubý odhad portálu se nezapisuje
+OPTIONAL_COLS = {COL_CATEGORY: "select", COL_SOURCE: "select", COL_DATE: "date"}
 
 # Kontrola portálů (check_portal): kontrolní dotaz se každý den střídá podle oborů z profese.json
 # (canary_keywords). Když dnešní dotaz vrátí málo nabídek, zkusí se záložní CANARY_FALLBACK, který má
@@ -174,8 +174,8 @@ class Job:
     portal: str
     url: str
     posted: date | None = None
+    posted_exact: bool = True  # False = jen hrubý štítek portálu („Méně než 2 týdny“): pro filtr stáří ano, do Notionu ne
     category: str = ""  # vyplní run() z decide()
-    score: int = 0
     source: str = ""  # "název" / "detail"
     from_newsletter: bool = False  # název a URL sepsal e-mail/agent, ne parser portálu: detail se musí shodovat s názvem
 
@@ -738,6 +738,23 @@ JOBS_CZ_ADVERT_RE = re.compile(
     rf'advertId\\?"\s*:\s*\\?"({_UUID})(?:(?!advertId).){{0,20000}}?recruitmentId\\?"\s*:\s*\\?"?(\d+)', re.S)
 
 
+# přesné datum zveřejnění z JSON ve stránce výpisu: "advertId":"<uuid>","publishedAt":"RRRR-MM-DDT…"
+JOBS_CZ_PUBLISHED_RE = re.compile(
+    rf'advertId\\?"\s*:\s*\\?"({_UUID})\\?"\s*,\s*\\?"publishedAt\\?"\s*:\s*\\?"(\d{{4}}-\d{{2}}-\d{{2}})')
+ROUGH_AGE_RE = re.compile(r"(méně|více)\s+než", re.I)  # „Méně než 2 týdny“ = jen odhad stáří
+
+
+def jobs_cz_published(html: str) -> dict[str, date]:
+    """uuid inzerátu -> datum zveřejnění z JSON ve stránce výpisu (přesné, na rozdíl od štítku na kartě)."""
+    out = {}
+    for u, d in JOBS_CZ_PUBLISHED_RE.findall(html):
+        try:
+            out[u.lower()] = date.fromisoformat(d)
+        except ValueError:
+            pass
+    return out
+
+
 def jobs_cz_ids(html: str) -> dict[str, str]:
     """uuid inzerátu -> číselné ID z JSON ve stránce výpisu."""
     ids = {u: i for u, i in JOBS_CZ_ADVERT_RE.findall(html)}
@@ -748,6 +765,7 @@ def jobs_cz_ids(html: str) -> dict[str, str]:
 def parse_jobs_cz(html: str, today: date | None = None) -> list[Job]:
     soup = BeautifulSoup(html, "html.parser")
     ids = jobs_cz_ids(html)
+    published = jobs_cz_published(html)
     jobs: list[Job] = []
     for card in soup.select(JOBS_CZ["card"]):
         a = card.select_one(JOBS_CZ["link"])
@@ -769,8 +787,10 @@ def parse_jobs_cz(html: str, today: date | None = None) -> list[Job]:
             if len(spans) > 1:
                 fields[spans[0].get_text(strip=True).rstrip(":")] = spans[1].get_text(" ", strip=True)
         # první štítek, ze kterého jde datum: karta může mít i "Odpověď do 2 týdnů", hodnocení firmy apod.
-        posted = next((d for e in card.select(JOBS_CZ["status"])
-                       if (d := parse_cz_date(e.get_text(" ", strip=True), today))), None)
+        exact = published.get(m.group(2).lower()) if m and m.group(1) == "nabidka" else None
+        labels = [e.get_text(" ", strip=True) for e in card.select(JOBS_CZ["status"])]
+        label = next((t for t in labels if parse_cz_date(t, today)), "")
+        posted = exact or parse_cz_date(label, today)
         jobs.append(Job(
             title=a.get_text(strip=True),
             company=fields.get("Název firmy") or (items[0] if items else ""),
@@ -778,6 +798,7 @@ def parse_jobs_cz(html: str, today: date | None = None) -> list[Job]:
             portal=JOBS_CZ["name"],
             url=url,
             posted=posted,
+            posted_exact=bool(exact) or not ROUGH_AGE_RE.search(label),
         ))
     return jobs
 
@@ -1135,12 +1156,59 @@ class Notion:
             }}
         if note and self.has_note:
             body["properties"][COL_NOTE] = {"rich_text": txt(note)}
+        extra = {}
         if j.category:
-            extra = {COL_CATEGORY: {"select": {"name": j.category}}, COL_SCORE: {"number": j.score},
-                     COL_SOURCE: {"select": {"name": j.source}}}
-            body["properties"].update({k: v for k, v in extra.items() if k in self.optional})
+            extra = {COL_CATEGORY: {"select": {"name": j.category}}, COL_SOURCE: {"select": {"name": j.source}}}
+        if j.posted and j.posted_exact:
+            extra[COL_DATE] = {"date": {"start": j.posted.isoformat()}}
+        body["properties"].update({k: v for k, v in extra.items() if k in self.optional})
         r = _send(self.c, "POST", "https://api.notion.com/v1/pages", json=body)
         r.raise_for_status()
+
+
+# ---------------------------------------------------------------- hlídání výpadků plánovaného scrapingu
+# Zadání 2026-12-14: GitHub mezi 5. a 9. 12. nespustil žádný plánovaný běh a nikdo o tom nevěděl. Plánovaná úloha
+# v claude.ai (běží mimo plánovač GitHubu) proto každý běh pošle historii scrape.yml (`gh api`) do scrape_outage().
+SCRAPE_CRON = "17 5 * * 1,3,5"  # UTC; musí sedět s cron ve scrape.yml (hlídá test)
+SCRAPE_WORKFLOW_URL = "https://github.com/michaltomandigital-ux/job-scraper/actions/workflows/scrape.yml"
+OUTAGE_GRACE = timedelta(hours=26)  # GitHub plánované běhy zpožďuje až o ~24 h; dřív by hlídač plašil zbytečně
+SCRAPE_EVENTS = {"schedule", "workflow_dispatch", "pull_request"}  # spouštěče scrape.yml
+CZ_DAYS = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
+
+
+def _utc(s: str) -> datetime:
+    return datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+def last_due_slot(now: datetime, cron: str = SCRAPE_CRON, grace: timedelta = OUTAGE_GRACE) -> datetime:
+    """Poslední plánovaný termín scrapingu, u kterého už uplynula tolerance (termín + grace <= now)."""
+    minute, hour, _, _, dows = cron.split()
+    days = {int(d) % 7 for d in dows.split(",")}  # cron: 0/7 = neděle, 1 = pondělí
+    for back in range(15):
+        d = (now - timedelta(days=back)).date()
+        slot = datetime(d.year, d.month, d.day, int(hour), int(minute), tzinfo=timezone.utc)
+        if d.isoweekday() % 7 in days and slot + grace <= now:
+            return slot
+    raise ValueError(f"cron bez termínu: {cron}")
+
+
+def scrape_outage(runs: list[dict], now: datetime | None = None) -> dict:
+    """Výpadek = od posledního termínu (Po/St/Pá) do uplynutí tolerance nezačal žádný běh scrape.yml.
+    `runs` = workflow_runs z GitHub API. Nepočítají se přeskočené (merge PR bez štítku), zrušené a záznamy „push“:
+    scrape.yml push nemá, takový záznam je jen chyba souboru workflowu bez jediného jobu (5.–9. 12.)."""
+    now = now or datetime.now(timezone.utc)
+    slot = last_due_slot(now)
+    real = sorted((_utc(r["created_at"]) for r in runs if r.get("event") in SCRAPE_EVENTS
+                   and r.get("conclusion") not in ("skipped", "cancelled", "startup_failure")), reverse=True)
+    last = real[0] if real else None
+    out = {"vypadek": not (last and last >= slot), "termin": slot.isoformat(),
+           "posledni_beh": last.isoformat() if last else None, "zprava": ""}
+    if out["vypadek"]:
+        kdy = f"{CZ_DAYS[slot.weekday()]} {slot.day}. {slot.month}."
+        posl = f"{CZ_DAYS[last.weekday()]} {last.day}. {last.month}." if last else "žádný v historii"
+        out["zprava"] = (f"Výpadek: plánovaný scraping za {kdy} neproběhl ani do {OUTAGE_GRACE.days * 24 + OUTAGE_GRACE.seconds // 3600} h "
+                         f"(GitHub ho nespustil). Poslední běh: {posl.rstrip('.')}. Ruční spuštění: {SCRAPE_WORKFLOW_URL} → Run workflow.")
+    return out
 
 
 # ---------------------------------------------------------------- Telegram
@@ -1368,7 +1436,7 @@ def _process(notion: Notion, keywords: list[str] | None, dry_run: bool, jobs: li
             if d.reason == "detail_neovereno":  # detail nešlo ověřit -> nabídka se uloží se štítkem a počítá se
                 note = MANUAL_LABEL
                 result["manual_check"] += 1
-            j.category, j.score, j.source = d.category, d.score, d.source
+            j.category, j.source = d.category, d.source
             if not dry_run:
                 try:
                     notion.create(j, note)
