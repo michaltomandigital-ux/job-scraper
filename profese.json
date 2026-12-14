@@ -103,9 +103,7 @@
         "vedoucí směny"
       ],
       "title": [
-        "zástupc\\w* vedoucí",
-        "vedouc\\w+ (prodejn|směn|úsek)",
-        "zástupc\\w*\\W+vedouc",
+        "^(?!.*(výrob|montáž|lisovn|svařov))(?=.*(zástupc\\w*\\W+vedouc|vedouc\\w+ (prodejn|směn|úsek)))",
         "vedouc\\w* oddělení(?!.*(výrob|vývoj|\\bit\\b|konstruk|technick|kvalit|nákup|nabíd))",
         "manaž\\w* prodejn|store manag"
       ],
@@ -170,7 +168,7 @@
         "umělá inteligence"
       ],
       "title": [
-        "\\bai\\b|uměl\\w* inteligenc"
+        "^(?!.*(developer|vývojář|programátor|engineer|inženýr|architekt|architect|\\blead\\b|bezpečnost|security|projektant|ředitel|data scien|machine learning))(?=.*(\\bai\\b|uměl\\w* inteligenc))"
       ],
       "signaly": []
     },
@@ -193,9 +191,7 @@
         "referent logistiky"
       ],
       "title": [
-        "logisti",
-        "spedic|speditér",
-        "expedic"
+        "^(?!.*(sklad|picking|vychyst|balič|operátor\\w* (expedice|logistik|skladu)|pracovník\\w* (expedice|logistik)))(?=.*(logisti|spedic|speditér|expedic))"
       ]
     },
     {

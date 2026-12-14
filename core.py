@@ -57,7 +57,7 @@ WEB_PROBLEMS = ("layout_changed", "degraded", "url_broken")  # chyba v našem pa
 
 ALLOWED_POST_HOSTS = {"api.notion.com", "api.telegram.org"}
 LOCK_FILE = Path(__file__).with_name(".run.lock")
-LOCK_MAX_AGE = 3600  # s; starší zámek je po spadlém běhu
+LOCK_MAX_AGE = 3 * 3600  # s; starší zámek je po spadlém běhu (běh podle profilů trvá i přes hodinu, timeout v Actions 90 min)
 
 # --- selektory portálů (při změně layoutu upravit jen zde)
 JOBS_CZ = {
@@ -93,7 +93,8 @@ JENPRACE_CZ = {
 # - Tvrdá pravidla (název i detail): jakákoli zmínka o řidičském oprávnění, VZV, noční směny, nepřetržitý a třísměnný provoz.
 #   Dvousměnný provoz je v pořádku.
 # VZV (vysokozdvižný vozík): jakákoli zmínka vyřadí, i "VZV výhodou" a "bez nutnosti VZV".
-VZV_RE = re.compile(r"\bVZV\b|vysokozdvižn", re.I)
+# Od 2026-12-14 i manipulační vozíky a retrak (obsluha vyžaduje průkaz řidiče motorového vozíku).
+VZV_RE = re.compile(r"\bVZV\b|vysokozdvižn|manipulační\w*\s+vozík|retrak", re.I)
 # Noční směny: "nočn" jen na začátku slova, ať "vánoční" neprojde jako noční.
 NIGHT_RE = re.compile(r"\bnočn", re.I)
 # Zápor na STEJNÉM řádku ruší noční směnu / nepřetržitý / třísměnný provoz ("bez nočních", "není nepřetržitý provoz").
@@ -146,6 +147,8 @@ OFFER_PATH_RE = re.compile(r"^/(rpd/\d+|nabidka/[\w-]+)")  # jen detail inzerát
 
 # učení blacklistu (`--blacklist`): Notion stav "Vyřazeno" = nechci, ostatní stavy kromě "Nový" + reakce z Gmailu = chci
 STATUS_REJECTED = "Vyřazeno"
+# chtěné nabídky (ULOHA.md, krok 3b); ostatní stavy („Claude Code miss“ = chyba bota) se do učení nepočítají
+STATUS_WANTED = {"Poslán", "Pohovor", "Další kolo", "Nepřijat", "Přijat", "50/50"}
 BL_LEARNED_HEADER = "# --- naučeno z Notionu (stav Vyřazeno); spravuje core.learn_blacklist, ručně neupravovat ---"
 BL_MIN_PHRASE, BL_MIN_WORD = 5, 8  # kolik vyřazených nabídek (které filtr pustí) musí výraz mít; jedno slovo je riskantnější
 
@@ -550,7 +553,7 @@ def learn_blacklist(nove_path: str | None) -> dict:
     manual = [b for b in blacklist if b not in learned]
     passes = lambda t: decide(Job(t, "F", "", "", ""), lambda: None, profiles, manual).keep  # bez naučených: jinak by se nic nenašlo
     neg = [norm_title(r["key"][0]) for r in rows if r["status"] == STATUS_REJECTED and passes(r["key"][0])]
-    pos = [norm_title(r["key"][0]) for r in rows if r["status"] not in (STATUS_REJECTED, STATUS_NEW)]
+    pos = [norm_title(r["key"][0]) for r in rows if r["status"] in STATUS_WANTED]
     if nove_path:
         pos += [norm_title(r["nazev"]) for r in json.loads(Path(nove_path).read_text(encoding="utf-8"))]
     navrhy = blacklist_navrhy(neg, pos, manual, learned)
@@ -641,11 +644,14 @@ def canonical_url(url: str) -> str:
 
 
 def load_recent_rejects(today: date | None = None) -> set[str]:
-    """URL nabídek vyřazených v posledních MAX_POSTED_DAYS dnech (logs/vyrazene.csv): nestahují se znovu."""
+    """URL nabídek vyřazených PODLE DETAILU v posledních MAX_POSTED_DAYS dnech (logs/vyrazene.csv): detail se
+    nestahuje znovu. Vyřazení podle názvu/místa (bez shody, blacklist, lokalita) se nepřeskakují: rozhodnutí je bez
+    detailu zadarmo a po změně oborů (nové synonymum z úlohy) se musí vyhodnotit znovu (audit 2026-12-14)."""
     cutoff = ((today or date.today()) - timedelta(days=MAX_POSTED_DAYS)).isoformat()
     try:
         with open(LOG_DIR / "vyrazene.csv", encoding="utf-8-sig", newline="") as f:
-            return {canonical_url(row[2]) for row in csv.reader(f, delimiter=";") if len(row) > 2 and row[0] >= cutoff}
+            return {canonical_url(row[2]) for row in csv.reader(f, delimiter=";")
+                    if len(row) > 7 and row[0] >= cutoff and row[7].startswith("detail:")}
     except OSError:
         return set()
 
@@ -1148,11 +1154,18 @@ def telegram_send(text: str) -> None:
     token, chat = os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
     chunks, cur = [], ""
     for line in text.split("\n"):
-        if len(cur) + len(line) + 1 > 4000:
+        while len(line) > 3999:  # jeden dlouhý řádek: jinak prázdný kus nebo kus přes limit Telegramu (4096)
+            if cur:
+                chunks.append(cur)
+                cur = ""
+            chunks.append(line[:3999] + "\n")
+            line = line[3999:]
+        if cur and len(cur) + len(line) + 1 > 4000:
             chunks.append(cur)
             cur = ""
         cur += line + "\n"
-    chunks.append(cur)
+    if cur:
+        chunks.append(cur)
     with httpx.Client(timeout=30) as c:
         for ch in chunks:
             r = _send(c, "POST", f"https://api.telegram.org/bot{token}/sendMessage",
@@ -1275,7 +1288,8 @@ def _process(notion: Notion, keywords: list[str] | None, dry_run: bool, jobs: li
     blacklist = load_blacklist()
     result = {"new": [], "skipped_existing": 0, "skipped_rejected": 0, "excluded": {}, "from_detail": 0,
               "manual_check": 0, "write_errors": 0, "first_write_error": "",
-              "missing_columns": [c for c in OPTIONAL_COLS if c not in getattr(notion, "optional", OPTIONAL_COLS)],
+              "missing_columns": [c for c in OPTIONAL_COLS if c not in getattr(notion, "optional", OPTIONAL_COLS)]
+              + ([] if getattr(notion, "has_note", True) else [COL_NOTE]),  # bez něj se štítek „ručně ověřit“ ztratí
               "portals": {}}
     candidates: dict[str, Job] = {}
     robots_cache: dict = {}
