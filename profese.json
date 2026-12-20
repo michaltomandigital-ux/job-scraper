@@ -161,17 +161,6 @@
       ]
     },
     {
-      "nazev": "6 Práce s AI",
-      "search": [
-        "AI",
-        "umělá inteligence"
-      ],
-      "title": [
-        "^(?!.*(developer|vývojář|programátor|engineer|inženýr|architekt|architect|\\blead\\b|bezpečnost|security|projektant|ředitel|data scien|machine learning))(?=.*(\\bai\\b|uměl\\w* inteligenc))"
-      ],
-      "signaly": []
-    },
-    {
       "nazev": "7 Marketing a e-commerce",
       "search": [
         "marketing",
@@ -223,6 +212,17 @@
         "skladn",
         "montáž|montážn",
         "\\bskladu\\b"
+      ],
+      "signaly": []
+    },
+    {
+      "nazev": "6 Práce s AI",
+      "search": [
+        "AI",
+        "umělá inteligence"
+      ],
+      "title": [
+        "^(?!.*(developer|vývojář|programátor|engineer|inženýr|architekt|architect|\\blead\\b|bezpečnost|security|projektant|ředitel|data scien|machine learning))(?=.*(\\bai\\b|uměl\\w* inteligenc))"
       ],
       "signaly": []
     }

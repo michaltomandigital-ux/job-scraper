@@ -366,18 +366,6 @@
   "navrh_oboru": ""
  },
  {
-  "datum": "2026-12-07",
-  "typ": "odeslano",
-  "kategorie": "2 Back office a administrativa",
-  "navrh_oboru": ""
- },
- {
-  "datum": "2026-12-07",
-  "typ": "odeslano",
-  "kategorie": "4 Prodej",
-  "navrh_oboru": ""
- },
- {
   "datum": "2026-12-03",
   "typ": "odeslano",
   "kategorie": "",
@@ -420,6 +408,18 @@
   "navrh_oboru": ""
  },
  {
+  "datum": "2026-12-07",
+  "typ": "odeslano",
+  "kategorie": "2 Back office a administrativa",
+  "navrh_oboru": ""
+ },
+ {
+  "datum": "2026-12-07",
+  "typ": "odeslano",
+  "kategorie": "4 Prodej",
+  "navrh_oboru": ""
+ },
+ {
   "datum": "2026-12-08",
   "typ": "odeslano",
   "kategorie": "2 Back office a administrativa",
@@ -429,6 +429,18 @@
   "datum": "2026-12-08",
   "typ": "odeslano",
   "kategorie": "3 Retail management",
+  "navrh_oboru": ""
+ },
+ {
+  "datum": "2026-12-16",
+  "typ": "odeslano",
+  "kategorie": "3 Retail management",
+  "navrh_oboru": ""
+ },
+ {
+  "datum": "2026-12-16",
+  "typ": "odeslano",
+  "kategorie": "1 Zákaznická podpora",
   "navrh_oboru": ""
  }
 ]
